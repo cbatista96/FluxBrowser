@@ -11,10 +11,10 @@
 Built by [World Marketing Labs](https://www.worldmarketinglabs.com/en).
 
 [![Build](https://github.com/cbatista96/FluxBrowser/actions/workflows/ci.yml/badge.svg)](https://github.com/cbatista96/FluxBrowser/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/github/v/release/cbatista96/FluxBrowser?include_prereleases&label=version)](https://github.com/cbatista96/FluxBrowser/releases/tag/v0.9.2)
+[![Version](https://img.shields.io/github/v/release/cbatista96/FluxBrowser?include_prereleases&label=version)](https://github.com/cbatista96/FluxBrowser/releases/tag/v0.9.3)
 [![Downloads](https://img.shields.io/github/downloads/cbatista96/FluxBrowser/total)](https://github.com/cbatista96/FluxBrowser/releases)
 
-### [Download Flux Browser](https://github.com/cbatista96/FluxBrowser/releases/tag/v0.9.2)
+### [Download Flux Browser](https://github.com/cbatista96/FluxBrowser/releases/tag/v0.9.3)
 
 [Features](#all-features) · [Screenshots](#screenshots) · [Changelog](CHANGELOG.en.md) · [Report a bug](https://github.com/cbatista96/FluxBrowser/issues/new/choose)
 
@@ -22,12 +22,14 @@ Built by [World Marketing Labs](https://www.worldmarketinglabs.com/en).
 
 </div>
 
-## New in 0.9.2
+## New in 0.9.3
 
-- The built-in new tab focuses its search field so you can type a search or web address immediately.
-- The GitHub project and release notes present the same features and screenshots in English and Spanish.
+- Zoom adapts the whole page, so wide headers and responsive sites stay inside the window.
+- F11 and page videos use the entire screen.
+- RivaTuner no longer crashes the web engine, and Refresh recovers a page if the engine stops.
+- Damaged settings no longer clear site data, and interrupted downloads are clearly marked.
 
-[Full release notes](https://github.com/cbatista96/FluxBrowser/releases/tag/v0.9.2)
+[Full release notes](https://github.com/cbatista96/FluxBrowser/releases/tag/v0.9.3)
 
 ## All features
 
@@ -39,7 +41,7 @@ Built by [World Marketing Labs](https://www.worldmarketinglabs.com/en).
 | **Downloads** | Track progress and cancel downloads. Choose the destination folder or ask where to save each file. Files remain on disk after the window closes. |
 | **Privacy** | Open private windows, clear selected browsing data and choose a tracking prevention level in WebView2. Sites ask before accessing protected capabilities such as the camera or microphone. |
 | **Appearance and accessibility** | Translucent bars with live blur, light and dark themes, adjustable opacity, optional animations, configurable toolbar buttons, keyboard shortcuts and font controls. |
-| **Page tools** | Find in page with a match count in WebView2, zoom, print, capture a page, save MHTML, view HTTP/HTTPS source, open DevTools and enter fullscreen. |
+| **Page tools** | Find in page with a match count in WebView2, zoom, print, capture a page, save MHTML, view HTTP/HTTPS source and open DevTools. Full screen hides the bars and brings them back at the top edge. |
 | **Performance and settings** | WebView2 suspends eligible background tabs. Settings include search, startup and home pages, languages, spellcheck, JavaScript and configurable session restoration. Built-in diagnostics record startup and application errors. |
 | **Windows integration** | Install per user or run from an extracted portable ZIP. Windows lets you choose Flux Browser to open HTTP and HTTPS links. A separate MSIX is available for Store testing. |
 
@@ -99,9 +101,9 @@ Screenshots show the current Spanish-language browser interface. The same views 
 
 | Download | Use |
 | --- | --- |
-| [Installer EXE](https://github.com/cbatista96/FluxBrowser/releases/download/v0.9.2/FluxBrowser-Setup-0.9.2-win-x64.exe) | Installs for the current user and adds a Start menu shortcut. |
-| [Portable ZIP](https://github.com/cbatista96/FluxBrowser/releases/download/v0.9.2/FluxBrowser-0.9.2-win-x64.zip) | Extract the whole folder and run `FluxBrowser.exe`. |
-| [SHA256SUMS.txt](https://github.com/cbatista96/FluxBrowser/releases/download/v0.9.2/SHA256SUMS.txt) | Compare the checksums using `Get-FileHash -Algorithm SHA256`. |
+| [Installer EXE](https://github.com/cbatista96/FluxBrowser/releases/download/v0.9.3/FluxBrowser-Setup-0.9.3-win-x64.exe) | Installs for the current user and adds a Start menu shortcut. |
+| [Portable ZIP](https://github.com/cbatista96/FluxBrowser/releases/download/v0.9.3/FluxBrowser-0.9.3-win-x64.zip) | Extract the whole folder and run `FluxBrowser.exe`. |
+| [SHA256SUMS.txt](https://github.com/cbatista96/FluxBrowser/releases/download/v0.9.3/SHA256SUMS.txt) | Compare the checksums using `Get-FileHash -Algorithm SHA256`. |
 
 ## Requirements
 

@@ -6,6 +6,50 @@ Cambios de Flux Browser por versión. Cada versión enlaza a sus descargas publi
 
 ## [Sin publicar]
 
+## [0.9.3] - 2026-12-28
+
+### Resumen
+
+- El zoom adapta la página entera. Las cabeceras anchas y los sitios adaptables ya no se salen por la derecha.
+- F11 y los vídeos de las páginas ocupan toda la pantalla.
+- RivaTuner Statistics Server ya no hace caer el motor web.
+
+### Capturas
+
+![Cristal en vivo al desplazar la página](docs/capturas/02-navegacion.png)
+![Pestañas verticales y tema oscuro](docs/capturas/09-vertical-oscuro.png)
+![Acerca de Flux Browser 0.9.3](docs/capturas/11-acerca-de.png)
+
+### Añadido
+
+- La pantalla completa oculta las pestañas y la barra. Lleva el ratón al borde superior para recuperarlas. Pulsa Esc para salir de un vídeo.
+- `Ctrl+F5` recarga la página sin usar la caché.
+- Cada pestaña conserva el texto escrito en su barra de direcciones o en su buscador hasta que lo envías.
+- La barra de desplazamiento sigue los temas de contraste de Windows.
+
+### Cambiado
+
+- Con muchas pestañas o una ventana estrecha, la dirección, el menú y el botón de nueva pestaña siguen accesibles. Antes se apartan los botones secundarios.
+- Duplicar una pestaña conserva su zoom y su silencio.
+- Las ventanas privadas siempre se identifican, aunque la barra de favoritos esté oculta.
+
+### Arreglado
+
+- Actualizar recupera la página después de que se detenga el motor web, con su zoom y su silencio.
+- Un archivo de ajustes dañado ya no borra los datos de sitios ni las sesiones iniciadas. Flux Browser muestra un aviso.
+- Una descarga cortada por un fallo del motor se conserva como `nombre.incompleto` en lugar de parecer completa. Se distinguen las canceladas de las interrumpidas.
+- Los enlaces abiertos desde otras aplicaciones van a una ventana normal, nunca a una privada.
+- Los atajos de teclado funcionan cuando el foco está en un marco de otro sitio, como un vídeo incrustado.
+- Las páginas sin color de fondo vuelven a mostrar texto negro sobre blanco con el tema oscuro para páginas.
+- La barra de desplazamiento ya no tapa botones pequeños en el borde de la página.
+- Volver a abrir la misma dirección ya no deja el título de la pestaña en «Cargando…».
+- Los paneles laterales bajan cuando aparece un mensaje de error en lugar de quedar tapados.
+
+### Limitaciones conocidas
+
+- Con zoom, los marcos de otros sitios y los PDF incrustados se ven algo menos nítidos. Consulta los [fallos conocidos](https://github.com/cbatista96/FluxBrowser/blob/main/docs/FALLOS-CONOCIDOS.md).
+- El marcador de FPS de RivaTuner no aparece en Flux Browser ni en las aplicaciones que abras directamente desde él.
+
 ## [0.9.2] - 2026-11-13
 
 ### Resumen
@@ -173,7 +217,8 @@ Cambios de Flux Browser por versión. Cada versión enlaza a sus descargas publi
 - Pruebas para línea de comandos, filtrado de hosts privados y almacenamiento diferido (ahora en xUnit).
 - `.editorconfig`, `.gitignore` ampliado, versión en «Acerca de».
 
-[Sin publicar]: https://github.com/cbatista96/FluxBrowser/compare/v0.9.2...HEAD
+[Sin publicar]: https://github.com/cbatista96/FluxBrowser/compare/v0.9.3...HEAD
+[0.9.3]: https://github.com/cbatista96/FluxBrowser/releases/tag/v0.9.3
 [0.9.2]: https://github.com/cbatista96/FluxBrowser/releases/tag/v0.9.2
 [0.9.1]: https://github.com/cbatista96/FluxBrowser/releases/tag/v0.9.1
 [0.9.0]: https://github.com/cbatista96/FluxBrowser/releases/tag/v0.9.0

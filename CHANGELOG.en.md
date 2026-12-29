@@ -6,6 +6,50 @@ All notable changes to Flux Browser. Entries link to the published downloads.
 
 ## [Unreleased]
 
+## [0.9.3] - 2026-12-28
+
+### Highlights
+
+- Zoom now adapts the whole page. Wide headers and responsive sites no longer spill past the right edge.
+- F11 and page videos use the entire screen.
+- RivaTuner Statistics Server no longer crashes the web engine.
+
+### Screenshots
+
+![Live glass while scrolling](docs/capturas/02-navegacion.png)
+![Vertical tabs and dark theme](docs/capturas/09-vertical-oscuro.png)
+![About Flux Browser 0.9.3](docs/capturas/11-acerca-de.png)
+
+### Added
+
+- Full screen hides the tabs and toolbar. Move the pointer to the top edge to bring them back. Press Esc to leave a page video.
+- `Ctrl+F5` reloads the page without using the cache.
+- Each tab keeps the text you typed in its address bar or new-tab search field until you submit it.
+- The scrollbar follows Windows contrast themes.
+
+### Changed
+
+- With many tabs or a narrow window, the address bar, menu and new-tab button stay reachable. Secondary buttons move out of the way first.
+- Duplicating a tab keeps its zoom and mute state.
+- Private windows are always labeled, even with the bookmarks bar hidden.
+
+### Fixed
+
+- Refresh recovers a page after the web engine stops, keeping its zoom and mute state.
+- A damaged settings file no longer clears site data and sign-ins. Flux Browser shows a warning instead.
+- A download cut short by an engine failure is kept as `name.incompleto` instead of looking complete. Canceled and interrupted downloads are told apart.
+- Links opened from other apps go to a normal window, never to a private one.
+- Keyboard shortcuts work while an embedded frame from another site, such as a video, has focus.
+- Pages that set no background show black text on white again when the page theme is dark.
+- The scrollbar no longer blocks small buttons at the page edge.
+- Reopening the same address no longer leaves the tab title at "Loading".
+- Side panels move below error messages instead of being covered by them.
+
+### Known limitations
+
+- While zoomed, frames from other sites and embedded PDFs look slightly softer. See [known issues](https://github.com/cbatista96/FluxBrowser/blob/main/docs/KNOWN-ISSUES.md).
+- RivaTuner's FPS overlay is not shown in Flux Browser or in apps opened directly from it.
+
 ## [0.9.2] - 2026-11-13
 
 ### Highlights
@@ -93,7 +137,8 @@ All notable changes to Flux Browser. Entries link to the published downloads.
 
 The [Spanish changelog](CHANGELOG.md#090---2026-11-13) also preserves the original development notes and test details for this preview.
 
-[Unreleased]: https://github.com/cbatista96/FluxBrowser/compare/v0.9.2...HEAD
+[Unreleased]: https://github.com/cbatista96/FluxBrowser/compare/v0.9.3...HEAD
+[0.9.3]: https://github.com/cbatista96/FluxBrowser/releases/tag/v0.9.3
 [0.9.2]: https://github.com/cbatista96/FluxBrowser/releases/tag/v0.9.2
 [0.9.1]: https://github.com/cbatista96/FluxBrowser/releases/tag/v0.9.1
 [0.9.0]: https://github.com/cbatista96/FluxBrowser/releases/tag/v0.9.0

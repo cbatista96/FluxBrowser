@@ -4,11 +4,11 @@ Un navegador de [World Marketing Labs](https://www.worldmarketinglabs.com/es).
 
 Navegador de escritorio de WinUI 3 y Chromium con barras translúcidas que desenfocan el contenido web real. **Vista previa técnica (0.9): todavía no es un lanzamiento estable.**
 
-[Descargar para Windows x64](https://github.com/cbatista96/FluxBrowser/releases/tag/v0.9.2) · [Galería](capturas/README.md) · [Historial de versiones](../CHANGELOG.md) · [Fallos conocidos](FALLOS-CONOCIDOS.md) · [Informar un fallo](https://github.com/cbatista96/FluxBrowser/issues/new/choose)
+[Descargar para Windows x64](https://github.com/cbatista96/FluxBrowser/releases/tag/v0.9.3) · [Galería](capturas/README.md) · [Historial de versiones](../CHANGELOG.md) · [Fallos conocidos](FALLOS-CONOCIDOS.md) · [Informar un fallo](https://github.com/cbatista96/FluxBrowser/issues/new/choose)
 
 ![Nueva pestaña de Flux Browser](capturas/01-nueva-pestana.png)
 
-La versión 0.9.2 incluye un instalador EXE por usuario, un ZIP portable y sumas SHA-256. GitHub atesta la release. El instalador de esta vista previa carece de firma Authenticode. Consulta la [guía de Microsoft Store](MICROSOFT-STORE.md) y la [política de privacidad](PRIVACIDAD.md).
+La versión 0.9.3 incluye un instalador EXE por usuario, un ZIP portable y sumas SHA-256. GitHub atesta la release. El instalador de esta vista previa carece de firma Authenticode. Consulta la [guía de Microsoft Store](MICROSOFT-STORE.md) y la [política de privacidad](PRIVACIDAD.md).
 
 ## Motor y seguridad
 

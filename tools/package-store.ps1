@@ -1,4 +1,4 @@
-[CmdletBinding(DefaultParameterSetName='Store')]
+﻿[CmdletBinding(DefaultParameterSetName='Store')]
 param(
     [Parameter(Mandatory, ParameterSetName='Preview')]
     [switch]$LocalPreview,
@@ -32,7 +32,8 @@ if (-not $MakeAppx) {
 }
 if (-not $MakeAppx) { throw 'Instala Windows SDK o indica -MakeAppx.' }
 
-[xml]$manifest = Get-Content (Join-Path $root 'store/AppxManifest.xml') -Raw
+$manifest = New-Object System.Xml.XmlDocument
+$manifest.Load((Join-Path $root 'store/AppxManifest.xml'))
 $manifest.Package.Identity.Version = "$version.0"
 if (-not $LocalPreview) {
     $manifest.Package.Identity.Name = $IdentityName

@@ -1,6 +1,6 @@
 # Fallos y limitaciones conocidos
 
-| Área | Estado en 0.9.2 |
+| Área | Estado en 0.9.3 |
 | --- | --- |
 | Zoom | Con zoom, los marcos de otros sitios y los PDF incrustados se ven algo menos nítidos. Ctrl+rueda no cambia el zoom. |
 | CEF | Respaldo experimental de la versión de GitHub. Funciona sin el sandbox de Chromium y necesita una GPU compatible. Usa WebView2 para navegación cotidiana. |

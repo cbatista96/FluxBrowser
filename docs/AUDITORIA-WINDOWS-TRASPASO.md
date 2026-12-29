@@ -1,10 +1,10 @@
 # Flux Browser: traspaso de la auditoría de Windows
 
-**Estado al 28 de diciembre de 2026: no publicar todavía.** El parche conserva los borradores por pestaña, evita que una vista oculta tape a la seleccionada, mantiene accesibles los controles con 50 pestañas y distingue descargas completas, canceladas e interrumpidas. Conserva el cristal en vivo. Quedan cierres intermitentes sin resolver y casos de escritorio sin verificar.
+**Estado al 28 de diciembre de 2026: publicado en la vista previa 0.9.3.** El parche conserva los borradores por pestaña, evita que una vista oculta tape a la seleccionada, mantiene accesibles los controles con 50 pestañas y distingue descargas completas, canceladas e interrumpidas. Conserva el cristal en vivo. Quedan cierres intermitentes sin resolver y casos de escritorio sin verificar.
 
 ## Continuación del 28 de diciembre
 
-Esta sección prevalece sobre las tablas siguientes. Pruebas: **113/113**; Release y Debug sin errores ni advertencias. Los cambios están en un commit local de esta rama, sin subir.
+Esta sección prevalece sobre las tablas siguientes. Pruebas: **113/113**; Release y Debug sin errores ni advertencias. Los cambios están en `main`.
 
 | ID | Resultado |
 | --- | --- |
@@ -30,7 +30,7 @@ Prueba de esfuerzo contra FB-10 (host): cuatro instancias a la vez durante un mi
 
 ## Punto de partida
 
-- `cbatista96/FluxBrowser`, base `1280b3b`, rama `cbatista96-auditoria-flux-windows`. **Los cambios están en un commit local, sin subir.** Un agente que use solo GitHub no los recibirá: debe continuar en esta rama. No abrir PR, publicar, cambiar ramas ni revertir cambios locales.
+- `cbatista96/FluxBrowser`, base `1280b3b`, rama `cbatista96-auditoria-flux-windows`. **Los cambios ya están en `main` (0.9.3).** No abrir PR, publicar, cambiar ramas ni revertir cambios locales.
 - Windows x64 10.0.26300, .NET SDK 10.0.402, WinUI 3 y WebView2 159.0.4402.78. Los resultados de escritorio son para ejecución desempaquetada con WebView2, no para MSIX ni CEF.
 - Evidencias y muestras fuera de Git, en la biblioteca de archivos de la sesión original, carpeta `auditoria-b08d43ab79394c0e84a14ce6bedc11e7`. No distribuir perfiles, respaldo del perfil autorizado ni volcados; bastan los registros sintéticos, resultados y firmas de módulo. Si se comparte la tarea fuera de esta máquina, copiar solo los artefactos autorizados. Los binarios instrumentados no son binarios de producto.
 
