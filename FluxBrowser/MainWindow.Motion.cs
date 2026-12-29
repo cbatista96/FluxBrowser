@@ -137,12 +137,16 @@ public sealed partial class MainWindow
         AddressBox.TextAlignment = AddressBox.FocusState == FocusState.Unfocused ? TextAlignment.Center : TextAlignment.Left;
         if (_activeTab is { } tab)
         {
-            if (AddressBox.FocusState == FocusState.Unfocused) UpdateAddress(tab.Address);
+            if (AddressBox.FocusState == FocusState.Unfocused)
+            {
+                CaptureAddressDraft(tab);
+                UpdateAddress(tab.Address);
+            }
             else
             {
                 // Clicking the box reveals the complete address, selected so typing replaces it.
-                SetAddressText(AddressText(tab.Address, true));
-                DispatcherQueue.TryEnqueue(() => { if (AddressBox.FocusState != FocusState.Unfocused) AddressBox.SelectAll(); });
+                SetAddressText(tab.AddressDraft ?? AddressText(tab.Address, true));
+                AddressBox.SelectAll();
             }
         }
         if (AddressBox.FocusState == FocusState.Unfocused) HideSuggestions();
@@ -150,8 +154,43 @@ public sealed partial class MainWindow
     }
     private void AddressBox_TextChanged(object sender, TextChangedEventArgs args)
     {
+        if (_activeTab is { } tab && AddressBox.Text != _addressSetByCode)
+            tab.AddressDraft = AddressDraft.Capture(AddressBox.Text, AddressText(tab.Address, true), null);
         UpdateAddressLayout();
         UpdateSuggestions();
+    }
+
+    /// <summary>
+    /// In a narrow window the address keeps a usable width: the buttons that are also in the main menu (or have a shortcut) step aside.
+    /// </summary>
+    private void FitToolbar()
+    {
+        if (PageGrid.ActualWidth <= 0) return;
+        const double button = 38, address = 170;
+        double room = PageGrid.ActualWidth - 8 - address - button * (ForwardButton.Visibility == Visibility.Visible ? 4 : 3);
+        if (ModeLabel.Visibility == Visibility.Visible) room -= 80;
+        void Place(Button control, bool wanted)
+        {
+            bool shown = wanted && room >= button;
+            if (shown) room -= button;
+            control.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
+        }
+        Place(DownloadsButton, Preferences.ShowDownloadsButton);
+        Place(FavoritesButton, Preferences.ShowFavoritesButton);
+        Place(HistoryButton, Preferences.ShowHistoryButton);
+        Place(GoButton, Preferences.ShowHomeButton);
+        UpdateAddressAfterLayout();
+    }
+
+    private void UpdateAddressAfterLayout()
+    {
+        EventHandler<object>? update = null;
+        update = (_, _) =>
+        {
+            ToolbarRow.LayoutUpdated -= update;
+            UpdateAddressLayout();
+        };
+        ToolbarRow.LayoutUpdated += update;
     }
 
     private void UpdateAddressLayout(bool animate = false)
@@ -160,7 +199,10 @@ public sealed partial class MainWindow
         double left = ToolbarRow.ColumnDefinitions.Take(4).Sum(c => c.ActualWidth) + 8;
         double right = ToolbarRow.ColumnDefinitions.Skip(5).Sum(c => c.ActualWidth) + 8;
         double offset = (right - left) / 2;
-        double available = ToolbarRow.ColumnDefinitions[4].ActualWidth - 8 - 2 * Math.Abs(offset);
+        double column = ToolbarRow.ColumnDefinitions[4].ActualWidth - 8;
+        double available = column - 2 * Math.Abs(offset);
+        // Centring costs the difference between both sides twice; a narrow window needs that room for the address itself.
+        if (available < 200) { available = column; offset = 0; }
         if (available <= 0) return;
         var measure = new TextBlock { Text = string.IsNullOrEmpty(AddressBox.Text) ? AddressBox.PlaceholderText : AddressBox.Text, FontSize = AddressBox.FontSize, FontFamily = AddressBox.FontFamily };
         measure.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));

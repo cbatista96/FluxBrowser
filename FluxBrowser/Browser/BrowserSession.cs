@@ -43,7 +43,7 @@ internal sealed class BrowserSession : IWebSession
         _browser = new ChromiumWebBrowser("about:blank", requestContext: _privateContext, automaticallyCreateBrowser: false)
         {
             RenderHandler = _renderHandler,
-            DisplayHandler = new BrowserDisplayHandler(url => FaviconChanged?.Invoke(url)),
+            DisplayHandler = new BrowserDisplayHandler(url => FaviconChanged?.Invoke(url), on => FullscreenChanged?.Invoke(on)),
             LifeSpanHandler = new PrototypeLifeSpanHandler((address, activate) => NewTabRequested?.Invoke(address, activate),
                 (title, message) => Error?.Invoke(title, message)),
             PermissionHandler = new PrototypePermissionHandler((title, message) => Error?.Invoke(title, message)),
@@ -53,7 +53,7 @@ internal sealed class BrowserSession : IWebSession
         _browser.BrowserInitialized += OnBrowserInitialized;
         _browser.AddressChanged += (_, args) => AddressChanged?.Invoke(args.Address);
         _browser.TitleChanged += (_, args) => TitleChanged?.Invoke(args.Title);
-        _browser.LoadingStateChanged += (_, args) => LoadingStateChanged?.Invoke(args.IsLoading, args.CanGoBack, args.CanGoForward);
+        _browser.LoadingStateChanged += (_, args) => LoadingStateChanged?.Invoke(args.IsLoading, args.CanGoBack, args.CanGoForward, !args.IsLoading);
         _browser.FrameLoadStart += (_, args) =>
         {
             if (args.Frame.IsMain) ScrollChanged?.Invoke(0, 0);
@@ -127,7 +127,7 @@ internal sealed class BrowserSession : IWebSession
     public event Action? Ready;
     public event Action<string>? AddressChanged;
     public event Action<string>? TitleChanged;
-    public event Action<bool, bool, bool>? LoadingStateChanged;
+    public event Action<bool, bool, bool, bool>? LoadingStateChanged;
     public event Action<string, string>? Error;
     public event Action<CursorType>? CursorChanged;
     public event Action<string, bool>? NewTabRequested;
@@ -141,6 +141,7 @@ internal sealed class BrowserSession : IWebSession
     public event Action<WebShortcut>? ShortcutPressed { add { } remove { } }
     public event Action<WebNativeMenu>? NativeMenuRequested { add { } remove { } }
     // The off-screen engine reports neither of these.
+    public event Action<bool>? FullscreenChanged;
     public event Action<bool>? AudioChanged { add { } remove { } }
     public event Action<int, int>? FindResult { add { } remove { } }
     public void SetLayout(double topInset, bool fullViewport, double toolbarHeight) { }
@@ -175,8 +176,12 @@ internal sealed class BrowserSession : IWebSession
     public void Reload() => _browser.Reload();
     public void ReloadWithoutCache() => _browser.Reload(ignoreCache: true);
     public void Stop() => _browser.Stop();
-    public void SetVisible(bool visible) => _host?.WasHidden(!visible);
+    public void SetVisible(bool visible, bool pauseWhenHidden) => _host?.WasHidden(!visible && pauseWhenHidden);
     public void SetMuted(bool muted) => _host?.SetAudioMuted(muted);
+    public void ExitFullscreen()
+    {
+        if (!_disposed && _host is not null) _browser.ExecuteScriptAsync("document.exitFullscreen()");
+    }
     public async Task SetThemeAsync(bool dark)
     {
         if (_disposed || _host is null) return;

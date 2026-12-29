@@ -63,7 +63,7 @@ public sealed partial class MainWindow
         double scale = Scale, left, right = RootGrid.ActualWidth - 138;
         if (Preferences.VerticalTabs) left = SidebarColumn.ActualWidth + 40;
         else left = HorizontalTabs.TransformToVisual(RootGrid).TransformPoint(new Windows.Foundation.Point()).X + HorizontalTabs.ContentRight + 4;
-        RectInt32? rect = right - left > 8 ? new RectInt32((int)(left * scale), 0, (int)((right - left) * scale), (int)(TabStrip.StripHeight * scale)) : null;
+        RectInt32? rect = !BarsHidden && right - left > 8 ? new RectInt32((int)(left * scale), 0, (int)((right - left) * scale), (int)(TabStrip.StripHeight * scale)) : null;
         if (Nullable.Equals(rect, _dragRect)) return;
         _dragRect = rect;
         AppWindow.TitleBar.SetDragRectangles(rect is { } r ? [r] : []);
@@ -127,8 +127,7 @@ public sealed partial class MainWindow
         EndDrag();
         if (target is not null)
         {
-            target.AdoptTab(new TabTransfer(tab.Address, tab.Title, tab.Pinned, tab.Muted, tab.Zoom), cursor);
-            DetachTab(tab);
+            target.AdoptTab(TransferTab(tab), cursor);
         }
         else if (!ownStrip && _tabs.Count > 1) MoveTabToNewWindow(tab);
     }
@@ -152,23 +151,22 @@ public sealed partial class MainWindow
     }
 
     /// <summary>Receives a tab dragged from another window and puts it where it was dropped on the strip.</summary>
-    internal void AdoptTab(TabTransfer moved, NativePoint cursor)
+    private void AdoptTab(TabTransfer moved, NativePoint cursor)
     {
         if (!_sessionReady || _closing) return;
         try
         {
-            BrowserTab tab = AddTab(moved.Address, activate: true, savedTitle: moved.Title);
-            tab.Pinned = moved.Pinned;
-            tab.Muted = moved.Muted;
-            tab.Zoom = moved.Zoom;
+            BrowserTab tab = AddTab(moved.Address, transfer: moved);
             int slot = HorizontalTabs.SlotFor(tab, StripX(cursor));
-            if (slot >= 0 && slot < _tabs.Count - 1) { _tabs.Move(_tabs.Count - 1, slot); PersistTabs(); }
+            if (slot >= 0 && slot < _tabs.Count - 1) _tabs.Move(_tabs.Count - 1, slot);
+            PersistTabs();
         }
         catch (Exception e) when (e is InvalidOperationException or COMException or IOException)
         {
             ShowError("No se pudo mover la pestaña", e.Message);
             return;
         }
+        moved.Accepted();
         Activate();
     }
 }

@@ -44,9 +44,20 @@ internal sealed class BrowserTab : INotifyPropertyChanged, IDisposable
 
     /// <summary>The session if it has been created; use for work that must not wake a dormant tab.</summary>
     public IWebSession? SessionIfCreated => _session;
+
+    public void DiscardLostSession()
+    {
+        _session?.Dispose();
+        _session = null;
+        Ready = HasFrame = IsLoading = CanGoBack = CanGoForward = Audible = false;
+    }
+
     public GpuCompositor.FrameSource? Source { get; }
     public bool IsPrivate { get; }
+    public Guid Id { get; } = Guid.NewGuid();
     public string Address { get => _address; set { _address = value; Changed(); IconChanged(); } }
+    public string? AddressDraft { get; set; }
+    public string SearchDraft { get; set; } = "";
     public bool CanGoBack { get; set; }
     public bool CanGoForward { get; set; }
     public bool IsLoading { get => _loading; set { if (_loading == value) return; _loading = value; Changed(); IconChanged(); Changed(nameof(LoadingVisibility)); } }

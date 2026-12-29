@@ -27,13 +27,18 @@ internal sealed class WebView2Session : IWebSession
     private readonly Func<string> _downloadDirectory;
     private readonly Func<bool> _askDownloadLocation;
     private readonly BrowserPreferences _preferences;
-    private readonly Dictionary<int, CoreWebView2DownloadOperation> _downloads = [];
+    private readonly Dictionary<int, (CoreWebView2DownloadOperation Operation, string Path, Action Detach)> _downloads = [];
+    // All windows share a UI thread and may download to the same folder before either file exists.
+    private static readonly HashSet<string> PendingPaths = new(StringComparer.OrdinalIgnoreCase);
     private CoreWebView2? _core;
     // DevTools event receivers must stay referenced: if they are collected, the engine later calls into a freed object and crashes the process.
     private readonly List<object> _receivers = [];
     private bool _disposed, _loading, _firstFrame;
     private double _zoom = 1;
-    private int _nextDownload;
+    private string _viewport = "";
+    private bool _hasFrames, _isPdf;
+    // A tab can get a replacement controller after a browser process exit.
+    private static int _nextDownload;
     private IReadOnlyList<GlassRect> _glass = [];
     private double _blur = 12;
     private float _scale = 1;
@@ -56,15 +61,17 @@ internal sealed class WebView2Session : IWebSession
         // An opaque default avoids the dark flash (the window behind shows through) between navigations and before a page paints.
         _view.DefaultBackgroundColor = BackgroundFor(preferences.PageTheme == "Dark");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_view, "Contenido de la página web");
+        _view.SizeChanged += (_, _) => ApplyZoom();
     }
 
     public bool IsOffscreen => false;
+    public bool BrowserProcessLost { get; private set; }
 
     public event Action? FirstFrame;
     public event Action? Ready;
     public event Action<string>? AddressChanged;
     public event Action<string>? TitleChanged;
-    public event Action<bool, bool, bool>? LoadingStateChanged;
+    public event Action<bool, bool, bool, bool>? LoadingStateChanged;
     public event Action<string, string>? Error;
     public event Action<string, bool>? NewTabRequested;
     public event Action<DownloadProgress>? DownloadChanged;
@@ -73,6 +80,7 @@ internal sealed class WebView2Session : IWebSession
     public event Action<WebShortcut>? ShortcutPressed;
     public event Action<WebNativeMenu>? NativeMenuRequested;
     public event Action<bool>? AudioChanged;
+    public event Action<bool>? FullscreenChanged;
     public event Action<int, int>? FindResult;
     // WebView2 shows its own cursor and context menu; these exist for the off-screen engine only.
     public event Action<CursorType>? CursorChanged { add { } remove { } }
@@ -148,12 +156,17 @@ internal sealed class WebView2Session : IWebSession
             _core = _view.CoreWebView2;
             Configure(_core);
             await RefreshPageScriptAsync();
+            if (_disposed) return;
             await InstallKeyChannelAsync(_core);
             if (_disposed) return;
             AppLog.Info($"WebView2 listo (privada={_isPrivate}, perfil privado del motor={_core.Profile.IsInPrivateModeEnabled}, perfil={_core.Profile.ProfileName})");
             _ready = true;
             _core.Navigate(_initialPage);
             Ready?.Invoke();
+        }
+        catch (Exception exception) when (_disposed && exception is InvalidOperationException or System.Runtime.InteropServices.COMException or OperationCanceledException)
+        {
+            AppLog.Info("Se cerró la pestaña durante el inicio de WebView2.");
         }
         catch (Exception exception)
         {
@@ -164,13 +177,30 @@ internal sealed class WebView2Session : IWebSession
 
     private async Task InstallKeyChannelAsync(CoreWebView2 core)
     {
-        const string world = "FluxBrowserKeys";
-        await core.CallDevToolsProtocolMethodAsync("Page.enable", "{}");
-        await core.CallDevToolsProtocolMethodAsync("Runtime.enable", "{}");
-        await core.CallDevToolsProtocolMethodAsync("Runtime.addBinding",
-            JsonSerializer.Serialize(new { name = "__mobKey", executionContextName = world }));
-        await core.CallDevToolsProtocolMethodAsync("Page.addScriptToEvaluateOnNewDocument",
-            JsonSerializer.Serialize(new { source = KeyScript, worldName = world }));
+        await InstallKeysAsync(core, "");
+        if (_disposed) return;
+        // A frame of another site (an embedded video) runs in its own process, which the page's own script never reaches.
+        CoreWebView2DevToolsProtocolEventReceiver frameReceiver = core.GetDevToolsProtocolEventReceiver("Target.attachedToTarget");
+        _receivers.Add(frameReceiver);
+        frameReceiver.DevToolsProtocolEventReceived += async (_, args) =>
+        {
+            try
+            {
+                using JsonDocument attached = JsonDocument.Parse(args.ParameterObjectAsJson);
+                if (attached.RootElement.GetProperty("targetInfo").GetProperty("type").GetString() != "iframe") return;
+                string session = attached.RootElement.GetProperty("sessionId").GetString() ?? "";
+                if (session.Length == 0 || _disposed || BrowserProcessLost) return;
+                _hasFrames = true;
+                ApplyZoom();
+                await InstallKeysAsync(core, session);
+                if (!_disposed && !BrowserProcessLost) await WatchFramesAsync(core, session);
+            }
+            // The frame may be gone before it answers.
+            catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException or ArgumentException or System.Runtime.InteropServices.COMException or OperationCanceledException)
+            { System.Diagnostics.Debug.WriteLine($"Marco sin atajos: {e.Message}"); }
+        };
+        await WatchFramesAsync(core, "");
+        if (_disposed) return;
         CoreWebView2DevToolsProtocolEventReceiver bindingReceiver = core.GetDevToolsProtocolEventReceiver("Runtime.bindingCalled");
         _receivers.Add(bindingReceiver);
         bindingReceiver.DevToolsProtocolEventReceived += (_, args) =>
@@ -190,6 +220,28 @@ internal sealed class WebView2Session : IWebSession
         };
     }
 
+    private static Task<string> CallAsync(CoreWebView2 core, string session, string method, object parameters) =>
+        session.Length == 0
+            ? core.CallDevToolsProtocolMethodAsync(method, JsonSerializer.Serialize(parameters)).AsTask()
+            : core.CallDevToolsProtocolMethodForSessionAsync(session, method, JsonSerializer.Serialize(parameters)).AsTask();
+
+    private static Task WatchFramesAsync(CoreWebView2 core, string session) =>
+        CallAsync(core, session, "Target.setAutoAttach",
+            new { autoAttach = true, waitForDebuggerOnStart = false, flatten = true, filter = new[] { new { type = "iframe" } } });
+
+    private async Task InstallKeysAsync(CoreWebView2 core, string session)
+    {
+        const string world = "FluxBrowserKeys";
+        await CallAsync(core, session, "Page.enable", new { });
+        if (_disposed) return;
+        await CallAsync(core, session, "Runtime.enable", new { });
+        if (_disposed) return;
+        await CallAsync(core, session, "Runtime.addBinding", new { name = "__mobKey", executionContextName = world });
+        if (_disposed) return;
+        // A frame is already loading when it is reported, so there the script also runs in the current document.
+        await CallAsync(core, session, "Page.addScriptToEvaluateOnNewDocument", new { source = KeyScript, worldName = world, runImmediately = session.Length > 0 });
+    }
+
     private void Configure(CoreWebView2 core)
     {
         CoreWebView2Settings settings = core.Settings;
@@ -202,11 +254,23 @@ internal sealed class WebView2Session : IWebSession
         settings.IsPasswordAutosaveEnabled = false;
         settings.IsGeneralAutofillEnabled = false;
 
-        core.NavigationStarting += (_, args) => { _loading = true; RaiseLoading(); };
-        core.NavigationCompleted += (_, _) =>
+        ulong navigation = 0;
+        core.ContentLoading += (_, _) => { _hasFrames = _isPdf = false; ApplyZoom(); };
+        core.NavigationStarting += (_, args) => { navigation = args.NavigationId; _loading = true; RaiseLoading(); };
+        core.NavigationCompleted += (sender, args) =>
         {
+            if (_disposed || navigation != args.NavigationId) return;
+            // A download or Stop leaves the previous document in place, without another SourceChanged.
+            bool aborted = args.WebErrorStatus is CoreWebView2WebErrorStatus.OperationCanceled or CoreWebView2WebErrorStatus.ConnectionAborted;
+            if (aborted)
+            {
+                AddressChanged?.Invoke(core.Source is null or "" or "about:blank" ? "browser:home" : core.Source);
+                if (WebAddress.IsHttp(core.FaviconUri)) FaviconChanged?.Invoke(core.FaviconUri);
+            }
+            // Opening the same address again (or a page with the same title) raises no DocumentTitleChanged: the tab would say "Cargando…" forever.
+            TitleChanged?.Invoke(core.DocumentTitle);
             _loading = false;
-            RaiseLoading();
+            RaiseLoading(recordVisit: !aborted);
             if (!_firstFrame)
             {
                 _firstFrame = true;
@@ -220,6 +284,7 @@ internal sealed class WebView2Session : IWebSession
         core.SourceChanged += (_, _) => AddressChanged?.Invoke(core.Source);
         core.DocumentTitleChanged += (_, _) => TitleChanged?.Invoke(core.DocumentTitle);
         core.FaviconChanged += (_, _) => { if (WebAddress.IsHttp(core.FaviconUri)) FaviconChanged?.Invoke(core.FaviconUri); };
+        core.ContainsFullScreenElementChanged += (_, _) => FullscreenChanged?.Invoke(core.ContainsFullScreenElement);
         core.IsDocumentPlayingAudioChanged += (_, _) => AudioChanged?.Invoke(core.IsDocumentPlayingAudio);
         CoreWebView2Find find = core.Find;
         // The engine counts the active match from 1.
@@ -242,7 +307,17 @@ internal sealed class WebView2Session : IWebSession
         core.DownloadStarting += OnDownloadStarting;
         // Permissions (camera, microphone, location...) use the engine's own per-site prompt, which also remembers the answer.
         core.WebMessageReceived += OnWebMessage;
-        core.ProcessFailed += (_, args) => Error?.Invoke("El proceso del navegador se detuvo", args.Reason.ToString());
+        core.ProcessFailed += (_, args) =>
+        {
+            if (_disposed) return;
+            AppLog.Warning($"Fallo de WebView2: {args.ProcessFailedKind} ({args.Reason})");
+            if (args.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
+            {
+                BrowserProcessLost = true;
+                Error?.Invoke("El proceso del navegador se detuvo", "Pulsa Actualizar para volver a cargar la página. Los cambios sin guardar de la web pueden haberse perdido.");
+            }
+            else Error?.Invoke("El proceso del navegador se detuvo", args.Reason.ToString());
+        };
     }
 
 #if DEBUG
@@ -256,6 +331,7 @@ internal sealed class WebView2Session : IWebSession
         await Task.Delay(1500);
         foreach (string combo in list.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
+            if (_disposed || BrowserProcessLost) return;
             string[] parts = combo.ToLowerInvariant().Split('+');
             int modifiers = (parts.Contains("alt") ? 1 : 0) | (parts.Contains("ctrl") ? 2 : 0) | (parts.Contains("shift") ? 8 : 0);
             string name = parts[^1];
@@ -274,7 +350,8 @@ internal sealed class WebView2Session : IWebSession
     }
 #endif
 
-    private void RaiseLoading() => LoadingStateChanged?.Invoke(_loading, _core?.CanGoBack == true, _core?.CanGoForward == true);
+    private void RaiseLoading(bool recordVisit = false) =>
+        LoadingStateChanged?.Invoke(_loading, _core?.CanGoBack == true, _core?.CanGoForward == true, recordVisit);
 
     private void OnContextMenu(CoreWebView2 sender, CoreWebView2ContextMenuRequestedEventArgs args)
     {
@@ -341,37 +418,84 @@ internal sealed class WebView2Session : IWebSession
     {
         try
         {
+            CoreWebView2DownloadOperation operation = args.DownloadOperation;
             string folder = _downloadDirectory();
             Directory.CreateDirectory(folder);
             string name = Path.GetFileName(args.ResultFilePath);
             name = string.Concat(name.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c)).TrimEnd('.', ' ');
             if (string.IsNullOrWhiteSpace(name)) name = "descarga";
             string path = Path.Combine(folder, name);
-            for (int n = 1; File.Exists(path); n++)
-                path = Path.Combine(folder, $"{Path.GetFileNameWithoutExtension(name)} ({n}){Path.GetExtension(name)}");
+            // Chromium can restart a truncated response with a new operation, leaving the old one InProgress.
+            int id = 0;
+            foreach (var (key, prior) in _downloads)
+            {
+                if (prior.Operation.InterruptReason != CoreWebView2DownloadInterruptReason.ServerContentLengthMismatch ||
+                    prior.Operation.Uri != operation.Uri) continue;
+                id = key;
+                path = prior.Path;
+                break;
+            }
+            if (id == 0)
+            {
+                id = ++_nextDownload;
+                for (int n = 1; File.Exists(path) || Directory.Exists(path) || PendingPaths.Contains(path); n++)
+                    path = Path.Combine(folder, $"{Path.GetFileNameWithoutExtension(name)} ({n}){Path.GetExtension(name)}");
+            }
             args.ResultFilePath = path;
             args.Handled = !_askDownloadLocation();
-            CoreWebView2DownloadOperation operation = args.DownloadOperation;
-            int id = ++_nextDownload;
-            _downloads[id] = operation;
-            void Report()
+            if (_downloads.Remove(id, out var previous)) previous.Detach();
+            CoreWebView2Environment environment = sender.Environment;
+            DownloadProgress? last = null;
+            void Detach()
             {
+                PendingPaths.Remove(path);
+                environment.BrowserProcessExited -= BrowserExited;
+                try
+                {
+                    operation.BytesReceivedChanged -= Report;
+                    operation.StateChanged -= Report;
+                }
+                catch (Exception e) when (e is InvalidOperationException or System.Runtime.InteropServices.COMException)
+                { AppLog.Warning("No se pudo desvincular la descarga de WebView2", e); }
+            }
+            // Downloads can outlive their tab, but not the browser process. Don't query a dead COM object.
+            void BrowserExited(CoreWebView2Environment environment, CoreWebView2BrowserProcessExitedEventArgs args)
+            {
+                if (!_downloads.TryGetValue(id, out var current) || current.Operation != operation) return;
+                _downloads.Remove(id);
+                Detach();
+                if (last is null) return;
+                string? partial = null;
+                try { partial = PartialDownload.SetAside(last.Path, last.Total); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+                { AppLog.Warning("No se pudo apartar la descarga incompleta", e); }
+                DownloadChanged?.Invoke(last with { Name = Path.GetFileName(partial ?? last.Path), Path = partial ?? last.Path, State = "Interrumpida: motor cerrado", InProgress = false, Completed = false });
+            }
+            void Report(CoreWebView2DownloadOperation sender, object? eventArgs)
+            {
+                if (!_downloads.TryGetValue(id, out var current) || current.Operation != operation) return;
                 long total = Math.Max(0, (long)operation.TotalBytesToReceive);
                 bool inProgress = operation.State == CoreWebView2DownloadState.InProgress;
                 string state = operation.State switch
                 {
                     CoreWebView2DownloadState.Completed => "Completada",
+                    CoreWebView2DownloadState.Interrupted when operation.InterruptReason == CoreWebView2DownloadInterruptReason.UserCanceled => "Cancelada",
+                    CoreWebView2DownloadState.Interrupted when operation.InterruptReason == CoreWebView2DownloadInterruptReason.ServerContentLengthMismatch => "Interrumpida: archivo incompleto",
                     CoreWebView2DownloadState.Interrupted => $"Interrumpida: {operation.InterruptReason}",
                     _ => "Descargando"
                 };
                 int percent = total > 0 ? (int)Math.Min(100, operation.BytesReceived * 100 / total) : -1;
-                DownloadChanged?.Invoke(new DownloadProgress(id, Path.GetFileName(operation.ResultFilePath), operation.ResultFilePath,
-                    operation.Uri, (long)operation.BytesReceived, total, percent, state, inProgress));
-                if (!inProgress) _downloads.Remove(id);
+                last = new DownloadProgress(id, Path.GetFileName(operation.ResultFilePath), operation.ResultFilePath,
+                    operation.Uri, (long)operation.BytesReceived, total, percent, state, inProgress, operation.State == CoreWebView2DownloadState.Completed);
+                DownloadChanged?.Invoke(last);
+                if (!inProgress && _downloads.Remove(id)) Detach();
             }
-            operation.BytesReceivedChanged += (_, _) => Report();
-            operation.StateChanged += (_, _) => Report();
-            Report();
+            PendingPaths.Add(path);
+            _downloads[id] = (operation, path, Detach);
+            environment.BrowserProcessExited += BrowserExited;
+            operation.BytesReceivedChanged += Report;
+            operation.StateChanged += Report;
+            Report(operation, null);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
         {
@@ -392,6 +516,11 @@ internal sealed class WebView2Session : IWebSession
             {
                 case "hello":
                     SendState();
+                    break;
+                case "pdf":
+                    _hasFrames = true;
+                    _isPdf = root.TryGetProperty("page", out JsonElement page) && page.ValueKind == JsonValueKind.True;
+                    ApplyZoom();
                     break;
                 case "viewport" when root.TryGetProperty("y", out JsonElement y) && root.TryGetProperty("height", out JsonElement height) &&
                     y.ValueKind == JsonValueKind.Number && height.ValueKind == JsonValueKind.Number &&
@@ -479,6 +608,7 @@ internal sealed class WebView2Session : IWebSession
         _blur = blurDip;
         _scale = scale;
         _dark = dark;
+        ApplyZoom();
         SendState();
         _ = RefreshPageScriptAsync();
     }
@@ -499,12 +629,21 @@ internal sealed class WebView2Session : IWebSession
     public void Reload() => _core?.Reload();
     public void ReloadWithoutCache() => _ = _core?.CallDevToolsProtocolMethodAsync("Page.reload", """{"ignoreCache":true}""");
     public void Stop() => _core?.Stop();
-    public void SetVisible(bool visible)
+    public void ExitFullscreen()
     {
-        bool was = _view.Visibility == Visibility.Visible;
+        if (_disposed || BrowserProcessLost || _core is not { ContainsFullScreenElement: true } core) return;
+        _ = core.ExecuteScriptAsync("document.exitFullscreen()");
+    }
+    public void SetVisible(bool visible, bool pauseWhenHidden)
+    {
+        if (_disposed) return;
         _view.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
-        if (visible) Wake();
-        else if (was || _sleepTimer is null) ScheduleSleep();
+        bool sleep = !visible && pauseWhenHidden;
+        if (_sleepAllowed == sleep) return;
+        _sleepAllowed = sleep;
+        _sleepVersion++;
+        if (sleep) ScheduleSleep();
+        else Wake();
     }
 
     // ---------- Sleeping tabs ----------
@@ -523,7 +662,8 @@ internal sealed class WebView2Session : IWebSession
         return TimeSpan.FromSeconds(seconds);
     }
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _sleepTimer;
-    private bool _trimmed;
+    private bool _trimmed, _sleepAllowed;
+    private int _sleepVersion;
 
     private void ScheduleSleep()
     {
@@ -542,7 +682,8 @@ internal sealed class WebView2Session : IWebSession
 
     private async Task SleepStepAsync()
     {
-        if (_disposed || _view.Visibility == Visibility.Visible) return;
+        if (_disposed || !_sleepAllowed) return;
+        int version = _sleepVersion;
         // Hidden before the engine finished starting: look again once it has.
         if (_core is null) { _sleepTimer?.Start(); return; }
         try
@@ -555,7 +696,14 @@ internal sealed class WebView2Session : IWebSession
             else if (!_core.IsSuspended)
             {
                 bool busy = _loading || _downloads.Count > 0 || _core.IsDocumentPlayingAudio;
-                if (!busy && await _core.TrySuspendAsync()) { AppLog.Info("Pestaña en segundo plano suspendida."); return; }
+                if (!busy && await _core.TrySuspendAsync())
+                {
+                    if (_disposed) return;
+                    // A selection can beat completion, even if the tab has since been hidden again.
+                    if (version != _sleepVersion) _core.Resume();
+                    else AppLog.Info("Pestaña en segundo plano suspendida.");
+                    return;
+                }
             }
             else return;
         }
@@ -564,7 +712,7 @@ internal sealed class WebView2Session : IWebSession
             // Not suspendable right now (a debugger attached, the view became visible meanwhile): try again later.
             System.Diagnostics.Debug.WriteLine($"No se pudo suspender la pestaña: {e.Message}");
         }
-        if (_disposed || _view.Visibility == Visibility.Visible || _sleepTimer is null) return;
+        if (_disposed || version != _sleepVersion || _sleepTimer is null) return;
         _sleepTimer.Interval = SuspendAfter;
         _sleepTimer.Start();
     }
@@ -603,6 +751,39 @@ internal sealed class WebView2Session : IWebSession
         _zoom = Math.Clamp(factor, 0.25, 5);
         SendState();
         _ = RefreshPageScriptAsync();
+        ApplyZoom();
+    }
+
+    /// <summary>
+    /// The XAML control has no page zoom, and CSS zoom breaks pages sized in viewport units. Instead the page is given the viewport it
+    /// would have at that zoom and the engine draws it enlarged, so widths, media queries and pointer positions all agree.
+    /// Frames of other sites and embedded PDFs shrink if the pixel ratio follows the zoom, so with them the page keeps its own: same layout,
+    /// softer frames. A PDF opened by itself is zoomed by page-host.js.
+    /// </summary>
+    private async void ApplyZoom()
+    {
+        if (_core is null || _disposed || BrowserProcessLost) return;
+        double width = _view.ActualWidth, height = _view.ActualHeight;
+        string method = "Emulation.clearDeviceMetricsOverride", parameters = "{}";
+        if (Math.Abs(_zoom - 1) > .001 && !_isPdf)
+        {
+            if (width < 1 || height < 1) return; // hidden so far: its first layout calls again
+            method = "Emulation.setDeviceMetricsOverride";
+            parameters = JsonSerializer.Serialize(new
+            {
+                width = (int)Math.Ceiling(width / _zoom), height = (int)Math.Ceiling(height / _zoom), deviceScaleFactor = _hasFrames ? 0 : _scale * _zoom,
+                scale = _zoom, mobile = false, dontSetVisibleSize = true
+            });
+        }
+        else if (_viewport.Length == 0) return; // never zoomed
+        if (parameters == _viewport) return;
+        _viewport = parameters;
+        try { await _core.CallDevToolsProtocolMethodAsync(method, parameters); }
+        catch (Exception e) when (e is System.Runtime.InteropServices.COMException or InvalidOperationException or ArgumentException or ObjectDisposedException or OperationCanceledException)
+        {
+            _viewport = "";
+            AppLog.Warning("No se pudo aplicar el zoom", e);
+        }
     }
 
     public Task<double> GetZoomAsync() => Task.FromResult(_zoom);
@@ -635,7 +816,7 @@ internal sealed class WebView2Session : IWebSession
     public void DevTools() => _core?.OpenDevToolsWindow();
     public void ViewSource() { if (_core is not null) _core.Navigate("view-source:" + _core.Source); }
     public void Download(string address) => Navigate(address);
-    public void CancelDownload(int id) { if (_downloads.TryGetValue(id, out CoreWebView2DownloadOperation? operation)) operation.Cancel(); }
+    public void CancelDownload(int id) { if (_downloads.TryGetValue(id, out var item)) item.Operation.Cancel(); }
 
     public async Task<long> GetMemoryBytesAsync()
     {
@@ -685,13 +866,14 @@ internal sealed class WebView2Session : IWebSession
 
     public async Task ClearCacheAsync()
     {
-        if (_core is null) return;
+        if (_core is null) throw new InvalidOperationException("La pestaña todavía no está preparada.");
         await _core.Profile.ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.DiskCache | CoreWebView2BrowsingDataKinds.CacheStorage);
     }
 
     public Task<int> ClearCookiesAsync()
     {
-        _core?.CookieManager.DeleteAllCookies();
+        if (_core is null) throw new InvalidOperationException("La pestaña todavía no está preparada.");
+        _core.CookieManager.DeleteAllCookies();
         return Task.FromResult(-1);
     }
 

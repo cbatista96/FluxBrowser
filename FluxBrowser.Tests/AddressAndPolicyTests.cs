@@ -9,6 +9,14 @@ namespace FluxBrowser.Tests;
 public class AddressAndPolicyTests
 {
     [Theory]
+    [InlineData("https://example.com/", "https://example.com/", null, null)]
+    [InlineData("", "https://example.com/", null, "")]
+    [InlineData("  consulta ", "https://example.com/", null, "  consulta ")]
+    [InlineData("https://suggestion.example/", "https://example.com/", "consulta", "consulta")]
+    public void Address_draft_preserves_edits_not_suggestion_previews(string displayed, string address, string? typed, string? expected) =>
+        Assert.Equal(expected, AddressDraft.Capture(displayed, address, typed));
+
+    [Theory]
     [InlineData("example.com", "https://example.com/")]
     [InlineData("https://example.com/path?q=1", "https://example.com/path?q=1")]
     [InlineData("localhost:8080/test", "http://localhost:8080/test")]
@@ -111,6 +119,31 @@ public class CommandLineTests
 
 public class ViewportLayoutTests
 {
+    [Fact]
+    public void Closing_with_the_pointer_keeps_the_next_selected_close_button_in_place()
+    {
+        var before = TabStripLayout.Measure(1048, 0, 8, true, null);
+        var after = TabStripLayout.Measure(1048, 0, 7, true, before.Selected);
+        Assert.Equal(before.Regular, after.Regular);
+        Assert.Equal(before.Selected, after.Selected);
+        Assert.True(TabStripLayout.Measure(1048, 0, 7, true, null).Selected > after.Selected);
+    }
+
+    [Theory]
+    [InlineData(1048, 0, 44)]
+    [InlineData(1048, 0, 50)]
+    [InlineData(1048, 8, 42)]
+    [InlineData(580, 12, 8)]
+    public void Crowded_strip_leaves_space_for_add_drag_and_close(double width, int pinned, int regular)
+    {
+        var layout = TabStripLayout.Measure(width, pinned, regular, true, null);
+        double end = pinned * layout.Pinned + (regular - 1) * layout.Regular + layout.Selected;
+        Assert.True(end <= layout.Limit + .01);
+        Assert.True(end + TabStripLayout.AddWidth < width);
+        Assert.True(layout.Selected >= 76);
+        Assert.True(layout.Regular >= 18);
+    }
+
     [Fact]
     public void Page_start_sits_below_the_bars_and_is_revealed_by_scrolling()
     {
@@ -226,6 +259,17 @@ public class PreferencesTests
         new BrowserPreferences { PreferredLanguages = "es-ES,en-US", AnimateInterface = false, WebFontSize = 24 }.Validate();
         new BrowserPreferences { PersistSessions = true }.Validate();
     }
+
+    [Theory]
+    [InlineData("{\"PersistSessions\":false}", false)]
+    [InlineData("{\"PersistSessions\":true}", true)]
+    [InlineData("{\"Theme\":\"Dark\"}", true)]
+    [InlineData("{\"PersistSessions\":null}", true)]
+    [InlineData("{\"PersistSessions\":fal", true)]
+    [InlineData("[]", true)]
+    [InlineData("", true)]
+    public void Only_an_explicit_no_lets_site_data_be_erased(string json, bool keeps) =>
+        Assert.Equal(keeps, BrowserPreferences.KeepsSiteData(json));
 
     [Fact]
     public void Persistent_sessions_are_off_by_default() => Assert.False(new BrowserPreferences().PersistSessions);

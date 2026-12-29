@@ -184,8 +184,8 @@ public sealed partial class MainWindow
     /// <summary>Takes a preview of the active page a moment after it settles (load finished, scrolling stopped).</summary>
     private void ScheduleThumbnail(BrowserTab tab, double delayMilliseconds = 1400)
     {
-        if (_closing) return;
         _thumbTimer?.Stop();
+        if (_closing || ViewportLayout.IsInternal(tab.Address)) return;
         _thumbTimer = NewTimer(delayMilliseconds, () => { if (_activeTab == tab) _ = CaptureThumbnailAsync(tab, force: false); });
         _thumbTimer.Start();
     }
@@ -197,13 +197,15 @@ public sealed partial class MainWindow
         _capturing = true;
         try
         {
+            string address = tab.Address;
             byte[] png = await session.CaptureScreenshotAsync();
+            if (_closing || !_tabs.Contains(tab) || tab.Address != address) return;
             using var stream = new InMemoryRandomAccessStream();
             await stream.WriteAsync(png.AsBuffer());
             stream.Seek(0);
             var bitmap = new BitmapImage { DecodePixelWidth = 560 };
             await bitmap.SetSourceAsync(stream);
-            if (_closing || !_tabs.Contains(tab)) return;
+            if (_closing || !_tabs.Contains(tab) || tab.Address != address) return;
             tab.Thumbnail = bitmap;
             tab.ThumbnailTick = Environment.TickCount64;
             if (_cardTab == tab && _cardVisible)

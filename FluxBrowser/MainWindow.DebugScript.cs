@@ -13,10 +13,13 @@ public sealed partial class MainWindow
 {
     private DispatcherQueueTimer? _uiScriptTimer;
     private bool _suggestTest;
+    private static bool _uiScriptStarted;
 
     private void StartUiScript()
     {
-        if (Environment.GetEnvironmentVariable("FLUXBROWSER_TEST_UI") is not { Length: > 0 } spec) return;
+        // Only the first window runs the script: windows opened by it (or by a test) would otherwise repeat every step.
+        if (_uiScriptStarted || Environment.GetEnvironmentVariable("FLUXBROWSER_TEST_UI") is not { Length: > 0 } spec) return;
+        _uiScriptStarted = true;
         string[] steps = spec.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         int step = 0;
         _uiScriptTimer = DispatcherQueue.CreateTimer();
@@ -40,6 +43,8 @@ public sealed partial class MainWindow
                     case "find-next": _web?.Find(FindBox.Text, true, true); break;
                     case "find-off": CloseFind(); break;
                     case "zoom": SetZoom(double.Parse(value, System.Globalization.CultureInfo.InvariantCulture)); break;
+                    case "fullscreen": ToggleFullscreen(); break;
+                    case "focus-page": FocusPage(); break;
                     case "menu": ShowMainMenu(); break;
                     case "hit": LogHit(value); break;
                     case "tools": ShowMoreTools(); break;
@@ -54,6 +59,9 @@ public sealed partial class MainWindow
                     case "settings-page": NavigateSettings(value); break;
                     case "select": if (int.Parse(value) < _tabs.Count) SelectTab(_tabs[int.Parse(value)]); break;
                     case "newtab": TryAddTab(); break;
+                    case "detach": if (_activeTab is { } moving) MoveTabToNewWindow(moving); break;
+                    case "close-tab": if (int.Parse(value) < _tabs.Count) CloseTab(_tabs[int.Parse(value)]); break;
+                    case "move-tab": string[] slots = value.Split(','); _tabs.Move(int.Parse(slots[0]), int.Parse(slots[1])); break;
                     case "newtab-input":
                         if (NewTabPanel.Visibility != Visibility.Visible || NewTabSearch.FocusState == FocusState.Unfocused)
                             throw new InvalidOperationException($"La búsqueda de Nueva pestaña no tiene el foco. Página: {_activeTab?.Address}; foco: {Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(RootGrid.XamlRoot)?.GetType().Name}.");

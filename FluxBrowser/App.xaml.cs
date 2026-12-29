@@ -14,6 +14,7 @@ public partial class App : Application
     internal IReadOnlyList<MainWindow> Windows => _windows;
     private bool _engineStarted;
     private bool _activationPending;
+    private bool _restarting;
     internal BrowserPreferences Preferences { get; private set; } = new();
     internal string? ProfileError { get; private set; }
     internal List<HistoryEntry> History { get; private set; } = [];
@@ -41,7 +42,9 @@ public partial class App : Application
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidDataException)
         { ProfileError = $"No se cargaron los ajustes; no se sobrescribirá el archivo hasta que guardes ajustes válidos. {e.Message}"; }
-        if (firstRun && WebEngine.UseWebView2) Preferences = Preferences with { PersistSessions = true }; // sandboxed engine: staying signed in is safe
+        // Sandboxed engine: staying signed in is safe. Only an explicit "no" in the file turns it off, because that erases the sites' data.
+        if (WebEngine.UseWebView2 && !Preferences.PersistSessions && (firstRun || KeepsSiteData()))
+            Preferences = Preferences with { PersistSessions = true };
         Motion.Fx.Allowed = () => Preferences.AnimateInterface && MainWindow.SystemSettings.AnimationsEnabled;
         // The browser process takes longer to start than the window: get it going now so both are ready at about the same time.
         if (WebEngine.UseWebView2) WebView2Session.Prewarm(Preferences);
@@ -67,6 +70,12 @@ public partial class App : Application
             _activationPending = false;
             ActivateExistingWindow();
         }
+    }
+
+    private static bool KeepsSiteData()
+    {
+        try { return BrowserPreferences.KeepsSiteData(File.ReadAllText(Path.Combine(ProfileStorage.DirectoryPath, "settings.json"))); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return true; }
     }
 
     internal void InitializeEngine()
@@ -108,7 +117,8 @@ public partial class App : Application
             Program.QueueAddresses(addresses);
             return;
         }
-        MainWindow window = _windows[^1];
+        // A link from another app belongs to normal browsing: a private window is only used for it when there is no other.
+        MainWindow window = (addresses.Count > 0 ? _windows.LastOrDefault(w => !w.IsPrivateWindow) : null) ?? _windows[^1];
         if (window.AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter)
             presenter.Restore();
         window.Activate();
@@ -140,7 +150,7 @@ public partial class App : Application
 
     internal void PersistSession(bool force = false)
     {
-        if (!SessionAvailable || !_windows.Any(w => w.CanPersistSession)) return;
+        if (_restarting || !SessionAvailable || !_windows.Any(w => w.CanPersistSession)) return;
         ProfileStorage.WriteDeferred("session.json", force || Preferences.RestoreSession
             ? _windows.SelectMany(w => w.SnapshotTabs()).ToList() : new List<SavedTab>());
     }
@@ -190,6 +200,8 @@ public partial class App : Application
             ReportProblem("No se pudo reiniciar el navegador", e.Message);
             return;
         }
+        // Closing each window would replace the forced snapshot with the remaining windows (or an empty session).
+        _restarting = true;
         foreach (MainWindow window in _windows.ToArray()) window.CloseForRestart();
     }
     internal void RefreshBookmarks() { foreach (MainWindow window in _windows) window.RefreshBookmarks(); }

@@ -55,6 +55,7 @@ public sealed partial class MainWindow
 
     private void ShowMainMenu()
     {
+        RevealBars();
         bool web = _sessionReady && (WebAddress.IsHttp(_currentAddress) || _currentAddress == _testPage);
         ShowMenu([
             new("Nueva pestaña", "\uE710", () => TryAddTab(), "Ctrl+T", _sessionReady),
@@ -282,6 +283,7 @@ public sealed partial class MainWindow
 
     private void ShowTabActions(bool focusSearch)
     {
+        RevealBars();
         var root = new StackPanel { Spacing = 0, Padding = new Thickness(0, 0, 0, 4) };
         Button Action(string glyph, string label, string shortcut, Action execute, bool enabled = true)
         {
@@ -483,7 +485,7 @@ public sealed partial class MainWindow
     };
 
     private Grid PanelRow(UIElement icon, string title, string detail, string trailing, Action open,
-        (string Glyph, string Tip, Action Act)[]? hoverActions = null, Action<Point>? context = null)
+        (string Glyph, string Tip, Action Act)[]? hoverActions = null, Action<Point>? context = null, bool keepActionsVisible = false)
     {
         var row = new Grid { ColumnSpacing = 10 };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
@@ -537,9 +539,17 @@ public sealed partial class MainWindow
                 actions.Visibility = Visibility.Visible;
                 time.Opacity = 0;
             }
-            host.PointerEntered += (_, _) => Show();
-            host.PointerExited += (_, _) => { if (actions is not null) actions.Visibility = Visibility.Collapsed; time.Opacity = .65; };
-            button.GotFocus += (_, _) => Show();
+            if (keepActionsVisible)
+            {
+                time.MinWidth = 26 * hoverActions.Length;
+                Show();
+            }
+            else
+            {
+                host.PointerEntered += (_, _) => Show();
+                host.PointerExited += (_, _) => { if (actions is not null) actions.Visibility = Visibility.Collapsed; time.Opacity = .65; };
+                button.GotFocus += (_, _) => Show();
+            }
         }
         return host;
     }
@@ -645,19 +655,19 @@ public sealed partial class MainWindow
                 if (query.Length > 0 && !name.Contains(query, StringComparison.OrdinalIgnoreCase) && !item.Address.Contains(query, StringComparison.OrdinalIgnoreCase)) continue;
                 string status = item.InProgress
                     ? $"{FormatBytes(item.Received)}" + (item.Total > 0 ? $" de {FormatBytes(item.Total)}" : "") + (item.Percent >= 0 ? $" · {item.Percent} %" : "")
-                    : item.State + (item.Total > 0 ? $" · {FormatBytes(item.Total)}" : "");
+                    : $"{item.State} · {FormatBytes(item.Received)}" + (!item.Completed && item.Total > 0 ? $" de {FormatBytes(item.Total)}" : "");
                 var actions = new List<(string, string, Action)>();
-                bool exists = !string.IsNullOrEmpty(item.Path) && File.Exists(item.Path);
+                bool exists = item.Completed && !string.IsNullOrEmpty(item.Path) && File.Exists(item.Path);
                 if (exists)
                 {
                     actions.Add(("\uE8E5", "Abrir archivo", () => OpenDownloadedFile(item.Path)));
                     actions.Add(("\uE838", "Mostrar en la carpeta", () => System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{item.Path}\"")));
                 }
-                if (item.InProgress && _tabs.Contains(pair.Key.Tab))
-                    actions.Add(("\uE711", "Cancelar", () => pair.Key.Tab.Session.CancelDownload(pair.Key.Id)));
+                if (item.InProgress && _tabs.FirstOrDefault(t => t.Id == pair.Key.Tab)?.SessionIfCreated is { } session)
+                    actions.Add(("\uE711", "Cancelar", () => session.CancelDownload(pair.Key.Id)));
                 var card = new StackPanel();
                 card.Children.Add(PanelRow(new FontIcon { Glyph = "\uE8A5", FontSize = 16 }, name, status, "",
-                    () => { if (exists) OpenDownloadedFile(item.Path); }, actions.ToArray()));
+                    () => { if (exists) OpenDownloadedFile(item.Path); }, actions.ToArray(), keepActionsVisible: item.InProgress));
                 if (item.InProgress)
                     card.Children.Add(new ProgressBar { Value = Math.Max(0, item.Percent), IsIndeterminate = item.Percent < 0, Maximum = 100, Margin = new Thickness(34, -4, 10, 6) });
                 rows.Children.Add(card);
@@ -929,7 +939,7 @@ public sealed partial class MainWindow
             string title = group.Key.StartsWith("www.") ? group.Key[4..] : group.Key;
             title = title.Split('.')[0];
             title = title.Length > 0 ? char.ToUpper(title[0], Spanish) + title[1..] : group.Key;
-            links.Add((new QuickLink(title, $"{uri.Scheme}://{uri.Host}/"), group.FirstOrDefault(h => h.Favicon is not null)?.Favicon, false));
+            links.Add((new QuickLink(title, new Uri(uri, "/").AbsoluteUri), group.FirstOrDefault(h => h.Favicon is not null)?.Favicon, false));
         }
         foreach (var (link, favicon, pinned) in links.Take(7))
             QuickLinks.Children.Add(QuickTile(SiteIcon(FaviconLoader.Address(favicon, link.Address), 24), link.Title, () => NavigateCurrent(link.Address),

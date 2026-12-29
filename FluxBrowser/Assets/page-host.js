@@ -5,7 +5,7 @@
 //  - Gap: when the web view fills the whole window (content scrolls under the bars) the page keeps its first `gap` DIP free with
 //    padding on the root element. Page, glass and scrollbar live in the same renderer frame, so nothing can drift apart while scrolling.
 //  - Scrollbar: the native root scrollbar always spans the full view, so it is hidden and redrawn from `gap` down to the bottom edge.
-//  - Zoom: CSS zoom on the root element (the host's WebView2 control exposes no real page zoom).
+//  - Zoom: the host overrides the viewport (WebView2Session.ApplyZoom). Only the PDF viewer, which that would clip, gets CSS zoom here.
 //  - Scroll metrics: the host decides between "full view" and "below the bars" from the natural document height.
 // Everything the page can post is treated as untrusted by the host.
 (() => {
@@ -23,10 +23,9 @@
   let host = null, root = null, track = null, thumb = null;
   const nodes = new Map();
 
-  // css px (before page zoom) per DIP. The host lives inside the zoomed root, so the zoom is divided back out.
-  const k = () => st.scale / window.devicePixelRatio / st.zoom;
-  // css px of the viewport per DIP (what getBoundingClientRect / clientY use).
-  const v = () => st.scale / window.devicePixelRatio;
+  // css px per DIP. devicePixelRatio does not always include the zoom (see ApplyZoom), so it only counts when there is none.
+  const k = () => st.zoom === 1 ? st.scale / window.devicePixelRatio : 1 / st.zoom;
+  const pdf = document.contentType === 'application/pdf';
   const scroller = () => document.scrollingElement || document.documentElement;
 
   // ---------- Glass ----------
@@ -36,7 +35,7 @@
     if (!document.documentElement) return false;
     host = document.createElement('div');
     host.id = '__mob_glass';
-    host.style.cssText = 'all:initial;position:fixed;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:2147483647;';
+    host.style.cssText = 'all:initial;position:fixed;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:2147483647;forced-color-adjust:none;';
     root = host.attachShadow({ mode: 'closed' });
     document.documentElement.appendChild(host);
     nodes.clear();
@@ -51,7 +50,7 @@
     if (!m) { n.style.background = n._tint || 'rgba(255,255,255,0.3)'; return; }
     let a = parseFloat(m[2]);
     if (n._reveal && st.gap > 0) {
-      const t = Math.min(1, Math.max(0, (scroller().scrollTop * st.zoom) / (st.gap * v())));
+      const t = Math.min(1, Math.max(0, scroller().scrollTop / (st.gap * k())));
       a = a + (1 - a) * (1 - t);
     }
     n.style.background = m[1] + a + ')';
@@ -85,7 +84,7 @@
 
   const paintReveal = () => { for (const n of nodes.values()) if (n._reveal) paintTint(n); };
 
-  // ---------- Root layout: gap, zoom ----------
+  // ---------- Root layout: gap ----------
 
   const sheet = (() => { try { return new CSSStyleSheet(); } catch { return null; } })();
   let sheetRule = '';
@@ -99,15 +98,33 @@
     if (!document.adoptedStyleSheets.includes(sheet)) document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
   };
 
-  const applyZoom = () => {
-    const el = document.documentElement;
-    if (!el) return;
-    if (st.zoom === 1) { el.style.removeProperty('zoom'); el.style.removeProperty('width'); return; }
-    el.style.zoom = String(st.zoom);
-    el.style.removeProperty('width');
-    // Chromium's current zoom model already lays the root out at viewport/zoom. The older one lays it out at the viewport's width and
-    // draws it larger, so the root has to be narrowed by hand; measure instead of assuming which model this runtime uses.
-    if (el.getBoundingClientRect().width > window.innerWidth * 1.02) el.style.width = (100 / st.zoom) + '%';
+  // ---------- PDF ----------
+  // Frames of other sites are reported to the host by the engine, PDF viewers are not, and both limit how the host can zoom the page.
+
+  let told = false;
+  const isPdf = (f) => { try { return f.contentDocument.contentType === 'application/pdf'; } catch { return false; } };
+  const reportPdf = () => {
+    if (told || !(pdf || document.querySelector('embed,object') || [...document.querySelectorAll('iframe')].some(isPdf))) return;
+    told = true;
+    post({ kind: 'pdf', page: pdf });
+  };
+  const zoomPdf = () => {
+    if (!pdf || !document.documentElement) return;
+    if (st.zoom === 1) document.documentElement.style.removeProperty('zoom');
+    else document.documentElement.style.zoom = String(st.zoom);
+  };
+
+  // ---------- Canvas ----------
+  // The host's view is dark behind the page (no white flash between dark pages). A page that sets no background of its own expects the
+  // browser's: white, or dark when it declares a dark color-scheme. "Canvas" is exactly that; otherwise its black text would sit on dark grey.
+
+  const canvas = (() => { try { const c = new CSSStyleSheet(); c.replaceSync(':where(html){background-color:Canvas}'); return c; } catch { return null; } })();
+  const clear = (el) => { const cs = getComputedStyle(el); return cs.backgroundImage === 'none' && /^(transparent|rgba\(.*, 0\))$/.test(cs.backgroundColor); };
+  const paintCanvas = () => {
+    if (!canvas || !document.body) return;
+    const sheets = document.adoptedStyleSheets, on = sheets.includes(canvas);
+    if (on) document.adoptedStyleSheets = sheets.filter((c) => c !== canvas); // measure the page without our rule
+    if (clear(document.documentElement) && clear(document.body)) document.adoptedStyleSheets = [...document.adoptedStyleSheets, canvas];
   };
 
   // ---------- Scrollbar ----------
@@ -115,7 +132,9 @@
   let hover = false, drag = null, repeat = null;
 
   // A neutral grey reads on light and dark pages alike (the page's own colours are not known here); the faint ring keeps it visible on black.
-  const colors = () => ({ thumb: 'rgba(128,128,128,.62)', thumbOn: 'rgba(104,104,104,.9)', track: 'rgba(128,128,128,.16)' });
+  // In a Windows contrast theme it takes the theme's own button colours.
+  const contrast = window.matchMedia('(forced-colors: active)');
+  const colors = () => contrast.matches ? { thumb: 'ButtonText', thumbOn: 'Highlight', track: 'Canvas' } : ({ thumb: 'rgba(128,128,128,.62)', thumbOn: 'rgba(104,104,104,.9)', track: 'rgba(128,128,128,.16)' });
 
   const buildBar = () => {
     if (track && track.isConnected) return;
@@ -136,12 +155,14 @@
 
   const paintBar = () => {
     if (!thumb) return;
-    const c = colors(), f = 1 / st.zoom, active = hover || drag;
+    const c = colors(), active = hover || drag;
     track.style.backgroundColor = active ? c.track : 'transparent';
     thumb.style.backgroundColor = active ? c.thumbOn : c.thumb;
-    const w = (active ? THUMB_ON : THUMB) * v() * f;
+    // Idle, it only takes the pointer up to the visible thumb, so small buttons at the page's edge stay clickable.
+    track.style.width = (active ? BAR : (BAR + THUMB) / 2) * k() + 'px';
+    const w = (active ? THUMB_ON : THUMB) * k();
     thumb.style.width = w + 'px';
-    thumb.style.marginRight = ((BAR - (active ? THUMB_ON : THUMB)) / 2) * v() * f + 'px';
+    thumb.style.marginRight = ((BAR - (active ? THUMB_ON : THUMB)) / 2) * k() + 'px';
   };
 
   const layoutBar = () => {
@@ -149,18 +170,17 @@
     buildBar();
     const se = scroller(), sh = se.scrollHeight, ch = se.clientHeight;
     if (!(sh > ch + 1)) { track.style.display = 'none'; return; }
-    const f = 1 / st.zoom, s = v();
-    const top = st.gap * s;                       // viewport css px
-    const room = window.innerHeight - top;        // track length, viewport css px
+    const s = k();
+    const top = st.gap * s;                       // css px
+    const room = window.innerHeight - top;        // track length
     if (room < 40 * s) { track.style.display = 'none'; return; }
     const len = Math.min(room, Math.max(MIN_THUMB * s, room * ch / sh));
     const pos = (se.scrollTop / (sh - ch)) * (room - len);
     track.style.display = 'block';
-    track.style.top = top * f + 'px';
-    track.style.width = BAR * s * f + 'px';
-    track.style.height = room * f + 'px';
-    thumb.style.height = len * f + 'px';
-    thumb.style.top = Math.max(0, Math.min(room - len, pos)) * f + 'px';
+    track.style.top = top + 'px';
+    track.style.height = room + 'px';
+    thumb.style.height = len + 'px';
+    thumb.style.top = Math.max(0, Math.min(room - len, pos)) + 'px';
     paintBar();
   };
 
@@ -280,6 +300,8 @@
   const scanTop = () => {
     scanTimer = 0;
     lastScan = Date.now();
+    paintCanvas();
+    reportPdf();
     if (st.gap <= 0) { restoreShifted(); return; }
     const g = st.gap * k();
     for (const [el, o] of shifted) {
@@ -320,7 +342,7 @@
 
   let scanKey = '';
   const rescanIfNeeded = () => {
-    const key = st.gap + '|' + st.zoom + '|' + st.scale;
+    const key = st.gap + '|' + k();
     if (key === scanKey) return;
     scanKey = key;
     if (st.gap <= 0) restoreShifted(); else scheduleScan(60);
@@ -369,20 +391,21 @@
     if (!m || typeof m !== 'object' || m.kind !== 'state') return;
     st = {
       zoom: typeof m.zoom === 'number' && m.zoom > 0.1 && m.zoom < 10 ? m.zoom : 1,
-      scale: m.scale || 1, blur: m.blur || 12, dark: m.dark !== false,
+      scale: m.scale || 1, blur: m.blur ?? 12, dark: m.dark !== false,
       gap: typeof m.gap === 'number' && m.gap >= 0 && m.gap < 1000 ? m.gap : 0,
       regions: Array.isArray(m.regions) ? m.regions : []
     };
-    applyZoom();
+    zoomPdf();
     layout();
     schedule();
   });
 
   const onScroll = () => { layoutBar(); paintReveal(); schedule(); };
   window.addEventListener('resize', () => { layout(); schedule(); });
+  contrast.addEventListener('change', layout);
   window.addEventListener('scroll', onScroll, { passive: true });
 
-  const start = () => { ensure(); applyZoom(); layout(); };
+  const start = () => { ensure(); zoomPdf(); layout(); reportPdf(); };
   applySheet();
   if (document.documentElement) start();
   else new MutationObserver((_, o) => { if (document.documentElement) { o.disconnect(); start(); } }).observe(document, { childList: true });
@@ -390,10 +413,12 @@
     new ResizeObserver(() => { layoutBar(); schedule(); }).observe(document.documentElement);
     // Headers are often built or restyled after load: look again when the page changes, but never more than about once a second.
     new MutationObserver((records) => {
-      if (st.gap > 0 && records.some((r) => !(r.type === 'attributes' && r.attributeName === 'style' && shifted.has(r.target)))) scheduleScan(450);
+      if (records.some((r) => !(r.type === 'attributes' && r.attributeName === 'style' && shifted.has(r.target)))) scheduleScan(450);
     }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden'] });
-    layout(); schedule(); scheduleScan(120);
+    paintCanvas(); layout(); schedule(); scheduleScan(120);
   });
+  document.addEventListener('load', reportPdf, true); // a frame finished loading
+  window.addEventListener('pageshow', (e) => { if (e.persisted) { told = false; reportPdf(); } });
   window.addEventListener('load', () => { layoutBar(); schedule(); scheduleScan(200); });
   post({ kind: 'hello' });
 })();

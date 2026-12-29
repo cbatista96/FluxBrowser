@@ -15,14 +15,20 @@ public sealed partial class MainWindow
         if (_activeTab is not { } tab) return;
         tab.ScrollY = tab.DocumentHeight = 0;
         tab.Address = address;
+        tab.AddressDraft = null;
+        tab.SearchDraft = NewTabSearch.Text = "";
+        if (AddressBox.FocusState != FocusState.Unfocused)
+            SetAddressText(AddressText(address, true));
         tab.Favicon = null;
+        tab.Thumbnail = null;
+        tab.ThumbnailTick = 0;
         ErrorBar.IsOpen = false;
         tab.InternalContent = null;
         tab.Title = address == "browser:settings" ? "Configuración" : address == "browser:home" ? "Nueva pestaña" : "Cargando…";
         ShowInternalPage(tab);
         ResizeBrowser();
         tab.Session.Navigate(ViewportLayout.IsInternal(address) ? "about:blank" : address);
-        tab.Session.SetVisible(!ViewportLayout.IsInternal(address));
+        UpdateVisibility(tab);
         UpdateTabChrome();
         PersistTabs();
     }
@@ -93,8 +99,10 @@ public sealed partial class MainWindow
         ManagementPanel.Width = Math.Max(200, Math.Min(360, PageGrid.ActualWidth - 16));
         ManagementPanel.HorizontalAlignment = HorizontalAlignment.Right;
         ManagementPanel.VerticalAlignment = VerticalAlignment.Top;
-        ManagementPanel.Margin = new Thickness(0, 80, 8, 8);
-        ManagementPanel.Height = Math.Max(100, Math.Min(600, PageGrid.ActualHeight - 96));
+        // An open notice sits right below the bars: the panel starts under it instead of losing its title and search box.
+        double panelTop = ToolbarHeight + 2 + (ErrorBar.IsOpen ? ErrorBar.ActualHeight + 8 : 0);
+        ManagementPanel.Margin = new Thickness(0, panelTop, 8, 8);
+        ManagementPanel.Height = Math.Max(100, Math.Min(600, PageGrid.ActualHeight - panelTop - 16));
         bool dark = RootGrid.ActualTheme == ElementTheme.Dark;
         var tint = dark ? Windows.UI.Color.FromArgb(255, 36, 36, 36) : Windows.UI.Color.FromArgb(255, 247, 247, 247);
         ManagementPanel.Background = ViewportLayout.IsInternal(_currentAddress)

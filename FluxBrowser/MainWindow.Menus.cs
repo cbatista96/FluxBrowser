@@ -20,9 +20,8 @@ public sealed partial class MainWindow
     private Action? _menuDismissed;
     private double _menuHeight;
     private Action? _refreshManagement;
-    private readonly Dictionary<(BrowserTab Tab, int Id), DownloadProgress> _downloads = [];
+    private readonly Dictionary<(Guid Tab, int Id), DownloadProgress> _downloads = [];
     private string _managementKind = "";
-    private bool _fullscreen;
     private readonly List<Button> _menuButtons = [];
 
     private static StackPanel IconLabel(string glyph, string text)
@@ -255,13 +254,7 @@ public sealed partial class MainWindow
 
     private void ShowTabMenu(BrowserTab tab, Point point) => ShowMenu([
         new("Seleccionar pestaña", "\uE8A5", () => SelectTab(tab)),
-        new("Duplicar pestaña", "\uE8C8", () =>
-        {
-            BrowserTab? duplicate = TryAddTab(tab.Address, isPrivate: tab.IsPrivate);
-            if (duplicate is null) return;
-            duplicate.Zoom = tab.Zoom;
-            duplicate.Muted = tab.Muted;
-        }),
+        new("Duplicar pestaña", "\uE8C8", () => DuplicateTab(tab)),
         new(tab.Pinned ? "Desfijar pestaña" : "Fijar pestaña", "\uE718", () => { tab.Pinned = !tab.Pinned; PersistTabs(); }),
         new(tab.Muted ? "Activar sonido" : "Silenciar pestaña", tab.Muted ? "\uE767" : "\uE74F",
             () => ToggleMute(tab)),
@@ -282,13 +275,6 @@ public sealed partial class MainWindow
         tab.SessionIfCreated?.SetZoom(tab.Zoom);
         UpdateZoomChip();
     }
-    private void ToggleFullscreen()
-    {
-        bool fullscreen = !_fullscreen;
-        AppWindow.SetPresenter(fullscreen ? Microsoft.UI.Windowing.AppWindowPresenterKind.FullScreen : Microsoft.UI.Windowing.AppWindowPresenterKind.Overlapped);
-        _fullscreen = fullscreen;
-    }
-
     private static void CompleteContext(IRunContextMenuCallback callback, CefMenuCommand? command)
     {
         using (callback)
@@ -501,8 +487,8 @@ public sealed partial class MainWindow
     }
     private async void CloseFind()
     {
-        _web?.StopFinding();
         if (!_findOpen) return;
+        _activeTab?.SessionIfCreated?.StopFinding();
         _findOpen = false;
         FindPanel.IsHitTestVisible = false;
         if (!await AnimateSurface(FindPanel, false) || _findOpen) return;
@@ -561,10 +547,10 @@ public sealed partial class MainWindow
 
     private void UpdateDownload(BrowserTab tab, DownloadProgress progress)
     {
-        bool first = !_downloads.ContainsKey((tab, progress.Id));
-        _downloads[(tab, progress.Id)] = progress;
-        if (first && progress.InProgress && Preferences.ShowDownloadsOnStart) ShowDownloads();
-        if (_managementKind == "downloads") _refreshManagement?.Invoke();
+        bool first = !_downloads.ContainsKey((tab.Id, progress.Id));
+        _downloads[(tab.Id, progress.Id)] = progress;
+        if (first && progress.InProgress && Preferences.ShowDownloadsOnStart && _tabs.Contains(tab)) ShowDownloads();
+        else if (_managementKind == "downloads") _refreshManagement?.Invoke();
     }
 
     private async void OpenDownloadFolder()

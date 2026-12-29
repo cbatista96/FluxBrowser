@@ -182,7 +182,7 @@ Con el control XAML y zoom por CSS: **unas 3 semanas**. Si hace falta el puente 
 - **Restauración perezosa** también en WebView2 (1 motor al arrancar con 4 pestañas guardadas, 2 tras seleccionar la segunda).
 
 **Huecos conocidos:**
-1. **Zoom CSS:** páginas con `vw` o anchos fijos se desbordan al ampliar; Ctrl+rueda inactivo.
+1. **Zoom** (actualizado el 2026-12-28): ya no usa CSS. `WebView2Session.ApplyZoom` fija con `Emulation.setDeviceMetricsOverride` la vista que la página tendría a ese zoom y el motor la dibuja ampliada (`scale` y `dontSetVisibleSize`, que faltaban en la prueba de la sección 12). `vw`, consultas de medios y clics coinciden. Con marcos de otros sitios o PDF incrustados se conserva el `devicePixelRatio` propio, porque si no se encogen; esos marcos pierden algo de nitidez. Un PDF abierto solo sigue con zoom CSS. Ctrl+rueda inactivo.
 2. **Sin probar con dispositivos físicos:** teclado físico, IME, táctil, arrastrar y soltar, escalas ≠ 100 %, varios monitores, lector de pantalla real y foco dentro de `iframe` entre orígenes.
 3. **Guardar enlace como** navega a la dirección; **idiomas:** solo el primero llega al motor.
 4. **Decisión: se mantiene el respaldo CEF** (2026-11-03). Sigue empaquetado: el zip pesa 269 MB y `libcef.dll` son 276 MB sin comprimir. Retirarlo (Fase 6) reduciría el paquete, pero dejaría sin navegador a los equipos sin el Runtime de WebView2; queda como mejora futura si se exige el Runtime en el instalador.

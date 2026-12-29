@@ -4,9 +4,10 @@
 // forged by any site and used to close the user's tabs.
 (() => {
   const send = window.__mobKey;
-  if (typeof send !== 'function') return;
+  if (typeof send !== 'function' || window.__mobKeyOn) return;
+  window.__mobKeyOn = true; // a frame of another site may get this both for its current document and as a new one
 
-  const ctrlOnly = new Set(['t', 'w', 'n', 'l', 'f', 'g', 'd', 'h', 'j', 's', 'u', 'r', 'p', 'PageUp', 'PageDown', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '+', '=', '-', 'Tab']);
+  const ctrlOnly = new Set(['t', 'w', 'n', 'l', 'f', 'g', 'd', 'h', 'j', 's', 'u', 'r', 'p', 'PageUp', 'PageDown', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '+', '=', '-', 'Tab', 'F5']);
   const ctrlShift = new Set(['t', 'w', 'n', 'o', 'a', 's', 'i', 'r', 'b', 'm', 'k', 'g', 'Delete', 'Tab']);
   const altOnly = new Set(['f', 'd', 'Home', 'ArrowLeft', 'ArrowRight']);
   const bare = new Set(['F3', 'F5', 'F6', 'F11', 'F12']);

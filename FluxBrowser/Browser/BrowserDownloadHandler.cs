@@ -4,7 +4,7 @@ using CefSharp.Handler;
 namespace FluxBrowser.Browser;
 
 internal sealed record DownloadProgress(int Id, string Name, string Path, string Address,
-    long Received, long Total, int Percent, string State, bool InProgress);
+    long Received, long Total, int Percent, string State, bool InProgress, bool Completed);
 
 internal sealed class BrowserDownloadHandler(Func<string> directory, Func<bool> askLocation, Action<DownloadProgress> update,
     Action<string, string> report) : DownloadHandler, IDisposable
@@ -62,7 +62,7 @@ internal sealed class BrowserDownloadHandler(Func<string> directory, Func<bool> 
         string state = item.IsComplete ? "Completada" : item.IsCancelled ? "Cancelada" :
             item.IsInterrupted ? $"Interrumpida: {item.InterruptReason}" : item.IsPaused ? "Pausada" : "Descargando";
         update(new DownloadProgress(item.Id, Path.GetFileName(item.FullPath), item.FullPath, item.Url,
-            item.ReceivedBytes, item.TotalBytes, item.PercentComplete, state, item.IsInProgress));
+            item.ReceivedBytes, item.TotalBytes, item.PercentComplete, state, item.IsInProgress, item.IsComplete));
         if (item.IsInterrupted) report("Descarga interrumpida", $"{item.SuggestedFileName}: {item.InterruptReason}");
     }
 

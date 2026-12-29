@@ -13,7 +13,8 @@ using Point = Windows.Foundation.Point;
 namespace FluxBrowser;
 
 /// <summary>What travels with a tab dragged out into a window of its own: the page is reopened, so only cheap state is carried.</summary>
-internal sealed record TabTransfer(string Address, string Title, bool Pinned, bool Muted, double Zoom);
+internal sealed record TabTransfer(string Address, string Title, bool Pinned, bool Muted, double Zoom,
+    string? AddressDraft, string SearchDraft, Action Accepted);
 
 public sealed partial class MainWindow
 {
@@ -21,7 +22,7 @@ public sealed partial class MainWindow
     private DispatcherQueueTimer? _benchmarkTimer;
     private long _lastPerformanceFrames;
     private long _lastPerformanceTime;
-    private double ToolbarHeight => 36 + 42 + (Preferences.ShowBookmarks ? 30 : 0);
+    private double ToolbarHeight => BarsHidden ? 0 : 36 + 42 + (Preferences.ShowBookmarks ? 30 : 0);
 
     private BrowserTab? TryAddTab(string? address = null, bool activate = true, bool? isPrivate = null)
     {
@@ -48,25 +49,28 @@ public sealed partial class MainWindow
         BrowserApp.OpenWindow(isPrivate);
     }
 
-    private BrowserTab AddTab(string? address = null, bool activate = true, bool? isPrivate = null, bool deferred = false, string? savedTitle = null)
+    private BrowserTab AddTab(string? address = null, bool activate = true, bool? isPrivate = null, bool deferred = false,
+        string? savedTitle = null, TabTransfer? transfer = null)
     {
         if (_compositor is null && !WebEngine.UseWebView2) throw new InvalidOperationException("La superficie gráfica no está preparada.");
         bool privateTab = isPrivate ?? _privateWindow;
         address ??= Preferences.NewTabPage;
-        string initial = ViewportLayout.IsInternal(address) ? "about:blank" : address;
         GpuCompositor.FrameSource? source = _compositor?.CreateSource();
         // The Chromium session (a renderer process, its textures and memory) is created on first use: a restored background tab
         // costs nothing until it is selected.
-        var tab = new BrowserTab(t => CreateSession(t, initial, privateTab), AfterSessionCreated, source, privateTab)
+        var tab = new BrowserTab(t => CreateSession(t, ViewportLayout.IsInternal(t.Address) ? "about:blank" : t.Address, privateTab),
+            AfterSessionCreated, source, privateTab)
         {
-            Address = address, Zoom = Preferences.DefaultZoom, Title = InitialTitle(address, savedTitle)
+            Address = address, Zoom = transfer?.Zoom ?? Preferences.DefaultZoom, Title = InitialTitle(address, transfer?.Title ?? savedTitle),
+            Pinned = transfer?.Pinned ?? false, Muted = transfer?.Muted ?? false,
+            AddressDraft = transfer?.AddressDraft, SearchDraft = transfer?.SearchDraft ?? ""
         };
         BrowserTab? previousTab = _activeTab;
         try
         {
             _tabs.Add(tab);
             if (activate || _activeTab is null) SelectTab(tab);
-            if (!deferred) _ = tab.Session;
+            if (!deferred && NeedsSession(tab)) _ = tab.Session;
             ResizeBrowser();
         }
         catch
@@ -86,6 +90,24 @@ public sealed partial class MainWindow
         ViewportLayout.IsInternal(address) || !WebAddress.IsHttp(address) ? "Nueva pestaña" :
         !string.IsNullOrWhiteSpace(savedTitle) ? savedTitle : new Uri(address).Host;
 
+    private void DuplicateTab(BrowserTab tab)
+    {
+        if (TryAddTab(tab.Address, isPrivate: tab.IsPrivate) is not { } copy) return;
+        copy.Zoom = tab.Zoom;
+        copy.Muted = tab.Muted;
+    }
+
+    // Keep the initial warm view, but don't start a hidden Chromium renderer for every additional XAML home page.
+    private bool NeedsSession(BrowserTab tab) =>
+        !WebEngine.UseWebView2 || tab.Address != "browser:home" || _tabs.Count == 1;
+
+    private void UpdateVisibility(BrowserTab tab)
+    {
+        if (tab.SessionIfCreated is not { } session) return;
+        bool internalPage = ViewportLayout.IsInternal(tab.Address);
+        session.SetVisible(!internalPage && tab == _activeTab, Preferences.PauseHiddenTabs || (internalPage && session.IsOffscreen));
+    }
+
     private void AfterSessionCreated(BrowserTab tab)
     {
         ResizeBrowser();
@@ -98,34 +120,36 @@ public sealed partial class MainWindow
             ? new WebView2Session(WebHost, initial, _testPage, privateTab, () => Preferences.DownloadDirectory, () => Preferences.AskDownloadLocation, Preferences)
             : new BrowserSession(_windowHandle, tab.Source!, initial, _testPage, privateTab, Preferences.FrameRate, () => Preferences.DownloadDirectory,
                 () => Preferences.AskDownloadLocation, Preferences);
+        // A callback may already be queued when the tab loses its controller or closes.
+        bool Attached() => tab.SessionIfCreated == session && _tabs.Contains(tab);
         session.FirstFrame += () => OnUi(() =>
         {
-            if (!_tabs.Contains(tab)) return;
+            if (!Attached()) return;
             tab.HasFrame = true;
             if (_activeTab == tab) { _startupTimer?.Stop(); StartupText.Visibility = Visibility.Collapsed; }
             LogFirstPage();
         });
         session.Ready += () => OnUi(() =>
         {
-            if (!_tabs.Contains(tab)) return;
+            if (!Attached()) return;
             tab.Ready = true;
             session.SetZoom(tab.Zoom);
             session.SetMuted(tab.Muted);
             RefreshZoom(tab);
             SetPageTheme(tab);
-            session.SetVisible(!ViewportLayout.IsInternal(tab.Address) && (_activeTab == tab || !Preferences.PauseHiddenTabs));
+            UpdateVisibility(tab);
             if (_activeTab == tab) UpdateTabChrome();
         });
         session.AddressChanged += value => OnUi(() =>
         {
-            if (!_tabs.Contains(tab)) return;
-            if (value == "about:blank")
+            if (!Attached()) return;
+            if (value is "about:blank" or "browser:home")
             {
-                if (tab.HasNavigatedWeb && !ViewportLayout.IsInternal(tab.Address))
+                if ((tab.HasNavigatedWeb || value == "browser:home") && !ViewportLayout.IsInternal(tab.Address))
                 {
                     tab.Address = "browser:home";
                     tab.Title = "Nueva pestaña";
-                    tab.Session.SetVisible(false);
+                    UpdateVisibility(tab);
                     if (_activeTab == tab) { ShowInternalPage(tab); UpdateTabChrome(); }
                     PersistTabs();
                 }
@@ -134,7 +158,7 @@ public sealed partial class MainWindow
             bool wasInternal = ViewportLayout.IsInternal(tab.Address);
             tab.HasNavigatedWeb = true;
             tab.Address = value;
-            tab.Session.SetVisible(_activeTab == tab || !Preferences.PauseHiddenTabs);
+            UpdateVisibility(tab);
             if (value == _testPage) tab.Title = "Diagnóstico";
             if (_activeTab == tab) UpdateAddress(tab.Address);
             if (wasInternal && _activeTab == tab) ShowInternalPage(tab);
@@ -142,16 +166,17 @@ public sealed partial class MainWindow
         });
         session.TitleChanged += value => OnUi(() =>
         {
-            if (!_tabs.Contains(tab)) return;
+            if (!Attached()) return;
             if (ViewportLayout.IsInternal(tab.Address)) return;
             tab.Title = value == "about:blank" || string.IsNullOrWhiteSpace(value) ? "Nueva pestaña" : value;
             if (VerticalTabs.ContainerFromItem(tab) is DependencyObject container)
                 Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(container, tab.Title);
             if (_activeTab == tab) UpdateTabChrome();
+            PersistTabs();
         });
-        session.LoadingStateChanged += (loading, back, forward) => OnUi(() =>
+        session.LoadingStateChanged += (loading, back, forward, recordVisit) => OnUi(() =>
         {
-            if (!_tabs.Contains(tab)) return;
+            if (!Attached()) return;
             tab.IsLoading = loading;
             tab.CanGoBack = back;
             tab.CanGoForward = forward;
@@ -162,25 +187,32 @@ public sealed partial class MainWindow
                 tab.FullViewport = !tab.FullViewport;
                 ResizeBrowser();
             }
-            if (!loading && !tab.IsPrivate && Preferences.RememberHistory && BrowserApp.HistoryAvailable && WebAddress.IsHttp(tab.Address))
+            if (recordVisit && !tab.IsPrivate && Preferences.RememberHistory && BrowserApp.HistoryAvailable && WebAddress.IsHttp(tab.Address))
                 SaveVisit(tab);
             if (!loading && WebAddress.IsHttp(tab.Address)) { RefreshTabIcon(tab); if (_activeTab == tab) ScheduleThumbnail(tab, 1200); }
         });
         session.Error += (title, message) => OnUi(() =>
         {
-            if (!_tabs.Contains(tab)) return;
+            if (!Attached()) return;
+            if (session is WebView2Session { BrowserProcessLost: true })
+            {
+                // Reload cannot revive a dead controller. Keep the tab and recreate its view on demand.
+                tab.DiscardLostSession();
+                if (tab != _activeTab || ViewportLayout.IsInternal(tab.Address)) return;
+                UpdateTabChrome();
+            }
             if (title == BrowserSession.GpuErrorTitle) ShowGpuFailure(title, message); else ShowError(title, message);
         });
         session.CursorChanged += cursor => OnUi(() => { if (_activeTab == tab) WebInput.UpdateCursor(cursor); });
-        session.ShortcutPressed += shortcut => OnUi(() => { if (_activeTab == tab) HandleWebShortcut(shortcut); });
+        session.ShortcutPressed += shortcut => OnUi(() => { if (_activeTab == tab && Attached()) HandleWebShortcut(shortcut); });
         session.NativeMenuRequested += menu => OnUi(() =>
         {
-            if (_activeTab == tab) ShowNativeMenu(tab, menu);
+            if (_activeTab == tab && Attached()) ShowNativeMenu(tab, menu);
             else menu.Complete(null);
         });
         session.NewTabRequested += (url, selected) => OnUi(() =>
         {
-            if (_tabs.Contains(tab)) TryAddTab(url, selected, tab.IsPrivate);
+            if (Attached()) TryAddTab(url, selected, tab.IsPrivate);
         });
         session.ContextMenuRequested += request => OnUi(() =>
         {
@@ -188,11 +220,12 @@ public sealed partial class MainWindow
             else { using (request.Callback) request.Callback.Cancel(); }
         });
         session.DownloadChanged += progress => OnUi(() => UpdateDownload(tab, progress));
-        session.AudioChanged += playing => OnUi(() => { if (_tabs.Contains(tab)) tab.Audible = playing; });
-        session.FindResult += (active, total) => OnUi(() => OnFindResult(tab, active, total));
+        session.FullscreenChanged += on => OnUi(() => { if (Attached()) OnPageFullscreen(tab, session, on); });
+        session.AudioChanged += playing => OnUi(() => { if (Attached()) tab.Audible = playing; });
+        session.FindResult += (active, total) => OnUi(() => { if (Attached()) OnFindResult(tab, active, total); });
         session.FaviconChanged += url => OnUi(() =>
         {
-            if (_tabs.Contains(tab) && !ViewportLayout.IsInternal(tab.Address))
+            if (Attached() && !ViewportLayout.IsInternal(tab.Address))
             {
                 tab.Favicon = url;
                 RefreshTabIcon(tab);
@@ -201,7 +234,7 @@ public sealed partial class MainWindow
         });
         session.ScrollChanged += (y, height) => OnUi(() =>
         {
-            if (!_tabs.Contains(tab) || ViewportLayout.IsInternal(tab.Address)) return;
+            if (!Attached() || ViewportLayout.IsInternal(tab.Address)) return;
             tab.ScrollY = y;
             tab.DocumentHeight = height;
             if (_activeTab == tab) ScheduleThumbnail(tab, 1500);
@@ -238,23 +271,29 @@ public sealed partial class MainWindow
         try
         {
             bool switchingTabs = _activeTab != tab;
+            if (switchingTabs && _activeTab is { } previous)
+            {
+                if (AddressBox.FocusState != FocusState.Unfocused) CaptureAddressDraft(previous);
+                if (previous.Address == "browser:home") previous.SearchDraft = NewTabSearch.Text;
+            }
+            if (switchingTabs) HideSuggestions();
             _benchmarkTimer?.Stop();
             _benchmarkTimer = null;
             HideMenu();
             CloseFind();
             _activeTab?.SessionIfCreated?.SetFocus(false);
             _activeTab = tab;
-            _ = tab.Session; // first selection of a restored tab starts its Chromium session
+            if (NeedsSession(tab)) _ = tab.Session;
             if (tab.Source is { } frameSource) _compositor?.Select(frameSource);
             ScheduleThumbnail(tab, 1500);
-            foreach (BrowserTab item in _tabs)
-                item.SessionIfCreated?.SetVisible(!ViewportLayout.IsInternal(item.Address) && (item == tab || !Preferences.PauseHiddenTabs));
+            foreach (BrowserTab item in _tabs) UpdateVisibility(item);
             HorizontalTabs.SelectedItem = tab;
             VerticalTabs.SelectedItem = tab;
             _lastPerformanceFrames = _compositor?.GetPerformance().Frames ?? 0;
             _lastPerformanceTime = Environment.TickCount64;
             StartupText.Visibility = tab.HasFrame || ViewportLayout.IsInternal(tab.Address) ? Visibility.Collapsed : Visibility.Visible;
             UpdateTabChrome(forceAddress: switchingTabs);
+            if (switchingTabs) NewTabSearch.Text = tab.SearchDraft;
             ShowInternalPage(tab);
             RefreshZoom(tab);
             if (!ViewportLayout.IsInternal(tab.Address) && WebInput.FocusState != FocusState.Unfocused)
@@ -280,19 +319,25 @@ public sealed partial class MainWindow
     private void UpdateTabChrome(bool forceAddress = false)
     {
         if (_activeTab is not { } tab) return;
+        LeaveStalePageFullscreen();
         BackButton.IsEnabled = tab.CanGoBack;
         ForwardButton.IsEnabled = tab.CanGoForward;
-        ForwardButton.Visibility = tab.CanGoForward ? Visibility.Visible : Visibility.Collapsed;
-        AddressBox.IsEnabled = tab.Ready || ViewportLayout.IsInternal(tab.Address);
-        ReloadButton.IsEnabled = GoButton.IsEnabled = TestPageButton.IsEnabled = TestScrollButton.IsEnabled = tab.Ready;
+        Visibility forward = tab.CanGoForward ? Visibility.Visible : Visibility.Collapsed;
+        if (ForwardButton.Visibility != forward) { ForwardButton.Visibility = forward; FitToolbar(); }
+        AddressBox.IsEnabled = WebEngine.UseWebView2 || tab.Ready || ViewportLayout.IsInternal(tab.Address);
+        ReloadButton.IsEnabled = GoButton.IsEnabled = TestPageButton.IsEnabled = tab.Ready || tab.Address == "browser:home" || tab.SessionIfCreated is null;
+        TestScrollButton.IsEnabled = tab.Ready;
         // The same icon element keeps its running animation; only the glyph changes.
         string reloadGlyph = tab.IsLoading ? "" : "";
         if (ReloadIcon.Glyph != reloadGlyph) ReloadIcon.Glyph = reloadGlyph;
         SetLoadingIndicator(tab.IsLoading);
         ToolTipService.SetToolTip(ReloadButton, tab.IsLoading ? "Detener (Esc)" : "Actualizar (Ctrl+R)");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ReloadButton, tab.IsLoading ? "Detener" : "Actualizar");
         Title = $"{tab.Title} — Flux Browser" + (tab.IsPrivate ? (WebEngine.UseWebView2 ? " (privada)" : " (privada, sin sandbox)") : "");
         VerticalWindowTitle.Text = tab.Title;
-        ModeLabel.Text = tab.IsPrivate ? (WebEngine.UseWebView2 ? "PRIVADA" : "PRIVADA · SIN SANDBOX") : (WebEngine.UseWebView2 ? "VISTA PREVIA" : "LABORATORIO");
+        ModeLabel.Text = WebEngine.UseWebView2 ? "PRIVADA" : "PRIVADA · SIN SANDBOX";
+        Visibility mode = tab.IsPrivate ? Visibility.Visible : Visibility.Collapsed;
+        if (ModeLabel.Visibility != mode) { ModeLabel.Visibility = mode; FitToolbar(); }
         TestScrollButton.Visibility = tab.Address == _testPage ? Visibility.Visible : Visibility.Collapsed;
         UpdateAddress(tab.Address, forceAddress);
     }
@@ -364,45 +409,17 @@ public sealed partial class MainWindow
     {
         RootGrid.RequestedTheme = Preferences.Theme switch { "Dark" => ElementTheme.Dark, "System" => ElementTheme.Default, _ => ElementTheme.Light };
         ApplyPalette();
-        SidebarColumn.Width = new GridLength(Preferences.VerticalTabs ? Preferences.SidebarWidth : 0);
-        Sidebar.Visibility = Preferences.VerticalTabs ? Visibility.Visible : Visibility.Collapsed;
-        TabStripHost.Visibility = Preferences.VerticalTabs ? Visibility.Collapsed : Visibility.Visible;
-        VerticalTitleBar.Visibility = Preferences.VerticalTabs ? Visibility.Visible : Visibility.Collapsed;
-        Chrome.Margin = new Thickness(0, 36, 0, 0);
-        Chrome.Height = 42 + (Preferences.ShowBookmarks ? 30 : 0);
-        BookmarksRow.Height = new GridLength(Preferences.ShowBookmarks ? 30 : 0);
-        BookmarksBar.Visibility = Preferences.ShowBookmarks ? Visibility.Visible : Visibility.Collapsed;
-        // The new-tab page runs under the bars; its content starts where it used to (110 below the toolbar).
-        NewTabLayout.Margin = new Thickness(32, ToolbarHeight + 110, 32, 40);
-        BarBase.Height = InternalBarGlass.Height = ToolbarHeight;
-        ResizeManagement();
-        ErrorBar.Margin = new Thickness(16, ToolbarHeight + 8, 16, 0);
-        FindPanel.Margin = new Thickness(0, ToolbarHeight + 8, 16, 0);
-        LoadBar.Margin = new Thickness(0, ToolbarHeight - 2, 0, 0);
         // The badge reports the off-screen engine's frame rate; with WebView2 there is nothing to report and it would be an empty dark box.
         PerformanceBadge.Visibility = Preferences.ShowPerformance && _compositor is not null ? Visibility.Visible : Visibility.Collapsed;
-        GoButton.Visibility = Preferences.ShowHomeButton ? Visibility.Visible : Visibility.Collapsed;
-        FavoritesButton.Visibility = Preferences.ShowFavoritesButton ? Visibility.Visible : Visibility.Collapsed;
-        HistoryButton.Visibility = Preferences.ShowHistoryButton ? Visibility.Visible : Visibility.Collapsed;
-        DownloadsButton.Visibility = Preferences.ShowDownloadsButton ? Visibility.Visible : Visibility.Collapsed;
         if (NewTabPanel.Visibility == Visibility.Visible) BuildNewTab();
         AddressBox.PlaceholderText = $"Buscar con {Preferences.SearchEngine} o escribir una dirección";
-        EventHandler<object>? updateAddress = null;
-        updateAddress = (_, _) =>
-        {
-            ToolbarRow.LayoutUpdated -= updateAddress;
-            UpdateAddressLayout();
-        };
-        ToolbarRow.LayoutUpdated += updateAddress;
         foreach (BrowserTab tab in _tabs)
         {
-            tab.SessionIfCreated?.SetVisible(!ViewportLayout.IsInternal(tab.Address) && (tab == _activeTab || !Preferences.PauseHiddenTabs));
+            UpdateVisibility(tab);
             tab.SessionIfCreated?.SetFrameRate(Preferences.FrameRate);
         }
-        UpdateGlassRegions();
-        ResizeBrowser();
+        LayoutBars();
         ApplyPageThemes();
-        UpdateDragRegions();
     }
 
     private void ApplyPalette()
@@ -548,10 +565,13 @@ public sealed partial class MainWindow
             AppWindow.MoveAndResize(new RectInt32(left, top, size.Width, size.Height));
             return;
         }
-        BrowserApp.OpenWindow(tab.IsPrivate, restore: false, new TabTransfer(tab.Address, tab.Title, tab.Pinned, tab.Muted, tab.Zoom),
+        BrowserApp.OpenWindow(tab.IsPrivate, restore: false, TransferTab(tab),
             new RectInt32(left, top, size.Width, size.Height));
-        DetachTab(tab);
     }
+
+    private TabTransfer TransferTab(BrowserTab tab) => new(tab.Address, tab.Title, tab.Pinned, tab.Muted, tab.Zoom,
+        tab.AddressDraft, tab == _activeTab && tab.Address == "browser:home" ? NewTabSearch.Text : tab.SearchDraft,
+        () => { if (!_closing) DetachTab(tab); });
 
     /// <summary>Removes a tab that now lives in another window: no "recently closed" entry, no close animation.</summary>
     private void DetachTab(BrowserTab tab)
@@ -630,9 +650,10 @@ public sealed partial class MainWindow
         return handled;
     }
 
-    /// <summary>Escape closes the topmost overlay, otherwise stops a page that is still loading.</summary>
+    /// <summary>Escape leaves a full-screen video, closes the topmost overlay, otherwise stops a page that is still loading.</summary>
     private bool HandleEscape()
     {
+        if (_pageFullscreen is { } video) { video.ExitFullscreen(); return true; }
         if (MenuBorder.Visibility == Visibility.Visible) { HideMenu(); return true; }
         if (ManagementPanel.Visibility == Visibility.Visible) { CloseManagement(); return true; }
         if (_findOpen) { CloseFind(); FocusPage(); return true; }
@@ -671,12 +692,12 @@ public sealed partial class MainWindow
             VirtualKey.W when ctrl && shift => Close,
             VirtualKey.W when ctrl => () => { if (_activeTab is { } tab) CloseTab(tab); },
             VirtualKey.N when ctrl => () => OpenAnotherWindow(shift),
-            VirtualKey.L when ctrl => () => { AddressBox.Focus(FocusState.Programmatic); AddressBox.SelectAll(); },
-            VirtualKey.D when alt => () => { AddressBox.Focus(FocusState.Programmatic); AddressBox.SelectAll(); },
+            VirtualKey.L when ctrl => FocusAddress,
+            VirtualKey.D when alt => FocusAddress,
             VirtualKey.PageDown when ctrl => () => CycleTab(1),
             VirtualKey.PageUp when ctrl => () => CycleTab(-1),
             VirtualKey.M when ctrl && shift => () => { if (_activeTab is { } tab) ToggleMute(tab); },
-            VirtualKey.K when ctrl && shift => () => { if (_activeTab is { } tab && TryAddTab(tab.Address, isPrivate: tab.IsPrivate) is { } copy) copy.Zoom = tab.Zoom; },
+            VirtualKey.K when ctrl && shift => () => { if (_activeTab is { } tab) DuplicateTab(tab); },
             VirtualKey.F3 => () => { if (_findOpen && FindBox.Text.Length > 0) _web?.Find(FindBox.Text, !shift, true); else ShowFind(); },
             VirtualKey.G when ctrl => () => { if (_findOpen && FindBox.Text.Length > 0) _web?.Find(FindBox.Text, !shift, true); else ShowFind(); },
             VirtualKey.F when alt => ShowMainMenu,
@@ -691,12 +712,13 @@ public sealed partial class MainWindow
             VirtualKey.S when ctrl => SavePage,
             VirtualKey.U when ctrl => () => { if (_activeTab is { } tab && WebAddress.IsHttp(tab.Address)) ShowPageSource(tab); },
             VirtualKey.I when ctrl && shift => () => _web?.DevTools(),
-            VirtualKey.R when ctrl => () => { if (shift) _web?.ReloadWithoutCache(); else ReloadCurrent(); },
+            VirtualKey.R when ctrl => () => { if (shift && _activeTab?.SessionIfCreated is { } session) session.ReloadWithoutCache(); else ReloadCurrent(); },
             VirtualKey.Home when alt => () => NavigateCurrent(Preferences.HomePage),
             VirtualKey.P when ctrl => () => _web?.Print(),
             VirtualKey.B when ctrl && shift => () => BrowserApp.SavePreferences(Preferences with { ShowBookmarks = !Preferences.ShowBookmarks }),
+            VirtualKey.F5 when ctrl => () => { if (_activeTab?.SessionIfCreated is { } session) session.ReloadWithoutCache(); else ReloadCurrent(); },
             VirtualKey.F5 => ReloadCurrent,
-            VirtualKey.F6 => () => { AddressBox.Focus(FocusState.Programmatic); AddressBox.SelectAll(); },
+            VirtualKey.F6 => FocusAddress,
             VirtualKey.F11 => ToggleFullscreen,
             VirtualKey.F12 => () => _web?.DevTools(),
             VirtualKey.Tab when ctrl => () =>

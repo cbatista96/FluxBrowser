@@ -157,6 +157,7 @@
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <Button x:Name="BackButton" Grid.Column="0" Click="BackButton_Click" IsEnabled="False"
                         ToolTipService.ToolTip="Atrás" AutomationProperties.Name="Atrás"
@@ -214,17 +215,15 @@
                         ToolTipService.ToolTip="Descargas (Ctrl+J)" AutomationProperties.Name="Descargas">
                     <FontIcon Glyph="&#xE896;" FontSize="16" />
                 </Button>
-                <Button x:Name="MainMenuButton" Grid.Column="8" Click="MainMenu_Click"
+                <TextBlock x:Name="ModeLabel" Grid.Column="8" Text="PRIVADA" Visibility="Collapsed" Margin="6,0"
+                           FontSize="11" FontWeight="SemiBold" CharacterSpacing="80" VerticalAlignment="Center" />
+                <Button x:Name="MainMenuButton" Grid.Column="9" Click="MainMenu_Click"
                         ToolTipService.ToolTip="Configuración y más (Alt+F)" AutomationProperties.Name="Configuración y más"
                         Background="Transparent" BorderThickness="0" Width="36" Height="32" MinWidth="0" Padding="0" CornerRadius="4">
                     <FontIcon Glyph="&#xE712;" FontSize="16" />
                 </Button>
             </Grid>
-            <Grid x:Name="BookmarksBar" Grid.Row="1" Padding="8,0,8,0" ColumnSpacing="4">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
+            <Grid x:Name="BookmarksBar" Grid.Row="1" Padding="8,0,8,0">
                 <ScrollViewer HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Hidden"
                               VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Hidden">
                     <StackPanel x:Name="BookmarksPanel" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
@@ -247,12 +246,12 @@
                         </Button>
                     </StackPanel>
                 </ScrollViewer>
-                <StackPanel x:Name="BookmarksEmpty" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" Visibility="Collapsed" Margin="6,0,0,0">
-                    <TextBlock Text="Para un acceso rápido, coloque sus favoritos aquí en la barra de favoritos." FontSize="12" Opacity="0.75" VerticalAlignment="Center" />
-                    <HyperlinkButton Content="Administrar favoritos ahora" Click="Favorites_Click" FontSize="12" Padding="2,0" VerticalAlignment="Center" />
-                </StackPanel>
-                <TextBlock x:Name="ModeLabel" Grid.Column="1" Text="LABORATORIO" Visibility="Collapsed" FontSize="10" FontWeight="SemiBold"
-                           CharacterSpacing="110" Foreground="#FF101820" VerticalAlignment="Center" />
+                <!-- The link keeps its place in a narrow window; the sentence is what gets shortened. -->
+                <Grid x:Name="BookmarksEmpty" ColumnSpacing="4" HorizontalAlignment="Left" VerticalAlignment="Center" Visibility="Collapsed" Margin="6,0,0,0">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                    <TextBlock Text="Para un acceso rápido, coloque sus favoritos aquí en la barra de favoritos." FontSize="12" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" VerticalAlignment="Center" />
+                    <HyperlinkButton Grid.Column="1" Content="Administrar favoritos ahora" Click="Favorites_Click" FontSize="12" Padding="2,0" VerticalAlignment="Center" />
+                </Grid>
             </Grid>
         </Grid>
         <ProgressBar x:Name="LoadBar" Visibility="Collapsed" Height="3" MinHeight="0" VerticalAlignment="Top" Margin="0,106,0,0"
@@ -261,6 +260,8 @@
                 Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
             <ContentControl x:Name="SettingsPageContent" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
         </Border>
+        <!-- F11: reaching the top edge brings the bars back. -->
+        <Border x:Name="FullscreenEdge" Height="4" VerticalAlignment="Top" Background="Transparent" Visibility="Collapsed" PointerEntered="FullscreenEdge_PointerEntered" />
         <Border x:Name="ManagementDismiss" Background="Transparent" Visibility="Collapsed" PointerPressed="ManagementDismiss_PointerPressed" />
         <Border x:Name="ManagementPanel" Visibility="Collapsed" Margin="0,80,8,8"
                 Width="360" HorizontalAlignment="Right" VerticalAlignment="Top" BorderThickness="1" CornerRadius="8" Translation="0,0,32"
@@ -345,7 +346,7 @@
         </Border>
         <TextBlock x:Name="StartupText" Text="Iniciando Chromium…" Foreground="#FF38576B"
                    HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="16" />
-        <InfoBar x:Name="ErrorBar" IsOpen="False" Severity="Error" IsClosable="True"
+        <InfoBar x:Name="ErrorBar" IsOpen="False" Severity="Error" IsClosable="True" SizeChanged="ErrorBar_SizeChanged"
                  VerticalAlignment="Top" Margin="16,148,16,0" />
         </Grid>
         <Border x:Name="SandboxBanner" Grid.Row="1" Grid.ColumnSpan="2" Background="#EDFFF4D8" BorderBrush="#FFD2AE6D" BorderThickness="0,1,0,0" Padding="11,2,4,2">

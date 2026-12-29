@@ -15,7 +15,7 @@ internal interface IWebSession : IDisposable
     event Action? Ready;
     event Action<string>? AddressChanged;
     event Action<string>? TitleChanged;
-    event Action<bool, bool, bool>? LoadingStateChanged;
+    event Action<bool, bool, bool, bool>? LoadingStateChanged;
     event Action<string, string>? Error;
     event Action<CursorType>? CursorChanged;
     event Action<string, bool>? NewTabRequested;
@@ -29,6 +29,8 @@ internal interface IWebSession : IDisposable
     event Action<WebNativeMenu>? NativeMenuRequested;
     /// <summary>The page started or stopped producing sound.</summary>
     event Action<bool>? AudioChanged;
+    /// <summary>An element of the page (a video) asked for the whole screen, or gave it back.</summary>
+    event Action<bool>? FullscreenChanged;
     /// <summary>Find in page: the 1-based match that is highlighted (0 when none) and how many there are.</summary>
     event Action<int, int>? FindResult;
 
@@ -41,9 +43,11 @@ internal interface IWebSession : IDisposable
     void Reload();
     void ReloadWithoutCache();
     void Stop();
-    void SetVisible(bool visible);
+    void SetVisible(bool visible, bool pauseWhenHidden);
     void SetFocus(bool focused);
     void SetMuted(bool muted);
+    /// <summary>Makes the page give the screen back.</summary>
+    void ExitFullscreen();
     Task SetThemeAsync(bool dark);
     void SetFrameRate(int rate);
     void SetZoom(double factor);

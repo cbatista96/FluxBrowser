@@ -94,6 +94,19 @@ public class BookmarkStoreTests : TempFolderTests
     }
 
     [Fact]
+    public void Html_round_trip_preserves_empty_folders_duplicate_links_and_icon_urls()
+    {
+        List<Bookmark> bookmarks =
+        [
+            new("Trabajo", "", IsFolder: true),
+            new("Vacía", "", "Trabajo", true),
+            new("Uno", "https://example.com/", "Trabajo", Favicon: "https://example.com/i?a=1&b=2"),
+            new("Otro título", "https://example.com/", "Trabajo")
+        ];
+        Assert.Equal(bookmarks, BookmarkHtml.Parse(BookmarkHtml.Export(bookmarks)).Items);
+    }
+
+    [Fact]
     public void Html_import_skips_unsafe_links_and_resolves_duplicate_folders()
     {
         BookmarkImport foreign = BookmarkHtml.Parse("""
@@ -224,4 +237,34 @@ public class DefaultBrowserTests
     [Fact]
     public void A_missing_executable_cannot_be_registered() =>
         Assert.Throws<FileNotFoundException>(() => DefaultBrowser.Register(@"C:\no\existe\FluxBrowser.exe", @"Software\FluxBrowser.Tests-never"));
+}
+
+public class PartialDownloadTests : TempFolderTests
+{
+    [Theory]
+    [InlineData(10)]
+    [InlineData(0)]
+    public void Half_a_download_does_not_keep_the_final_name(long total)
+    {
+        string path = Path.Combine(Folder, "instalador.exe");
+        File.WriteAllText(path + ".incompleto", "anterior");
+        File.WriteAllText(path, "media");
+
+        string? moved = PartialDownload.SetAside(path, total);
+
+        Assert.False(File.Exists(path));
+        Assert.Equal(path + " (1).incompleto", moved);
+        Assert.Equal("media", File.ReadAllText(moved!));
+        Assert.Equal("anterior", File.ReadAllText(path + ".incompleto"));
+    }
+
+    [Fact]
+    public void A_complete_or_missing_file_is_left_alone()
+    {
+        string path = Path.Combine(Folder, "entero.bin");
+        Assert.Null(PartialDownload.SetAside(path, 6));
+        File.WriteAllText(path, "entero");
+        Assert.Null(PartialDownload.SetAside(path, 6));
+        Assert.True(File.Exists(path));
+    }
 }

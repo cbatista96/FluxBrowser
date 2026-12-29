@@ -14,10 +14,13 @@
   <!-- The logic under test is plain C# compiled straight from the app, so the tests do not need WinUI or CEF. -->
   <ItemGroup>
     <Compile Include="..\FluxBrowser\Browser\AddressResolver.cs" Link="AddressResolver.cs" />
+    <Compile Include="..\FluxBrowser\Browser\AddressDraft.cs" Link="AddressDraft.cs" />
+    <Compile Include="..\FluxBrowser\Browser\PartialDownload.cs" Link="PartialDownload.cs" />
     <Compile Include="..\FluxBrowser\Browser\BookmarkStore.cs" Link="BookmarkStore.cs" />
     <Compile Include="..\FluxBrowser\Browser\BookmarkHtml.cs" Link="BookmarkHtml.cs" />
     <Compile Include="..\FluxBrowser\Browser\BrowserPreferences.cs" Link="BrowserPreferences.cs" />
     <Compile Include="..\FluxBrowser\Browser\ViewportLayout.cs" Link="ViewportLayout.cs" />
+    <Compile Include="..\FluxBrowser\Browser\TabStripLayout.cs" Link="TabStripLayout.cs" />
     <Compile Include="..\FluxBrowser\Browser\CommandLine.cs" Link="CommandLine.cs" />
     <Compile Include="..\FluxBrowser\Browser\DefaultBrowser.cs" Link="DefaultBrowser.cs" />
   </ItemGroup>

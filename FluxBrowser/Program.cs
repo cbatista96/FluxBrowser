@@ -31,8 +31,23 @@ internal static class Program
         catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { return -1; }
     }
 
-    [STAThread]
+    /// <summary>
+    /// RivaTuner (MSI Afterburner) skips Chrome, Edge, Firefox and Opera by name but not msedgewebview2.exe, and its overlay hooks crash
+    /// the engine. The variable is its own opt-out and the engine's processes inherit it. It must exist before the first window of this
+    /// process, and a single-threaded main thread already owns a hidden one, so the interface runs on a thread started afterwards.
+    /// </summary>
     private static int Main(string[] args)
+    {
+        Environment.SetEnvironmentVariable("RTSSHooksCompatibility", "0");
+        int result = 0;
+        var ui = new Thread(() => result = Run(args)) { Name = "Interfaz" };
+        ui.SetApartmentState(ApartmentState.STA);
+        ui.Start();
+        ui.Join();
+        return result;
+    }
+
+    private static int Run(string[] args)
     {
         WinRT.ComWrappersSupport.InitializeComWrappers();
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>

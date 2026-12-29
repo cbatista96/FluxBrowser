@@ -24,7 +24,8 @@ public sealed partial class MainWindow
     private const int MaxSuggestions = 8;
     private readonly List<(Suggestion Item, Button Row)> _suggestions = [];
     private int _suggestionIndex = -1;
-    private string _addressSetByCode = "", _typedText = "";
+    private string? _addressSetByCode = "";
+    private string _typedText = "";
     private bool _suggestOpen;
 
     /// <summary>Sets the address box from code. Text changes arrive later and asynchronously, so what was set is remembered to tell it from typing.</summary>
@@ -32,6 +33,13 @@ public sealed partial class MainWindow
     {
         _addressSetByCode = text;
         AddressBox.Text = text;
+    }
+
+    private void CaptureAddressDraft(BrowserTab tab)
+    {
+        if (_suggestionIndex < 0 && AddressBox.Text == _addressSetByCode) return;
+        tab.AddressDraft = AddressDraft.Capture(AddressBox.Text, AddressText(tab.Address, true),
+            _suggestionIndex >= 0 ? _typedText : null);
     }
 
     private void UpdateSuggestions()
@@ -44,7 +52,7 @@ public sealed partial class MainWindow
         if (_closing || !editing || !Preferences.AddressSuggestions) { HideSuggestions(); return; }
         // The box shows something the code put there (the page's address on focus, a suggestion being walked through): not typing.
         if (text == _addressSetByCode) return;
-        _addressSetByCode = "";
+        _addressSetByCode = null;
         _typedText = text;
         string query = text.Trim();
         if (query.Length == 0) { HideSuggestions(); return; }
@@ -224,6 +232,7 @@ public sealed partial class MainWindow
         HideSuggestions();
         if (item.Tab is { } tab && _tabs.Contains(tab))
         {
+            if (_activeTab is { } current) current.AddressDraft = null;
             UpdateAddress(_currentAddress, force: true);
             SelectTab(tab);
         }

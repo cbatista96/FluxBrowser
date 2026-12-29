@@ -30,6 +30,7 @@ public sealed partial class MainWindow : Window
     private readonly ObservableCollection<BrowserTab> _tabs = [];
     private BrowserTab? _activeTab;
     private readonly bool _privateWindow;
+    internal bool IsPrivateWindow => _privateWindow;
     private readonly bool _restoreWindow;
     private bool _restoring;
     private bool _sessionReady;
@@ -48,7 +49,7 @@ public sealed partial class MainWindow : Window
     private MouseButtonType _lastButton;
     private int _clickCount;
 
-    private readonly TabTransfer? _transfer;
+    private TabTransfer? _transfer;
 
     internal MainWindow(bool isPrivate = false, bool restore = false, TabTransfer? transfer = null, RectInt32? bounds = null)
     {
@@ -75,7 +76,7 @@ public sealed partial class MainWindow : Window
         if (bounds is { } placed) AppWindow.MoveAndResize(placed);
         else AppWindow.Resize(new SizeInt32(1240, 800));
         RootGrid.Loaded += RootGrid_Loaded;
-        BrowserSurface.SizeChanged += (_, _) => { ResizeBrowser(); ResizeManagement(); };
+        BrowserSurface.SizeChanged += (_, _) => { FitToolbar(); ResizeBrowser(); ResizeManagement(); };
         BrowserSurface.CompositionScaleChanged += (_, _) => ResizeBrowser();
         Closed += MainWindow_Closed;
         AppWindow.Closing += AppWindow_Closing;
@@ -104,14 +105,9 @@ public sealed partial class MainWindow : Window
             }
             ApplyPreferences();
             _restoring = true;
-            if (_transfer is { } moved)
-            {
-                // A tab dragged out of another window: reopened here with the state that is cheap to carry over.
-                BrowserTab tab = AddTab(moved.Address, activate: true, savedTitle: moved.Title);
-                tab.Pinned = moved.Pinned;
-                tab.Muted = moved.Muted;
-                tab.Zoom = moved.Zoom;
-            }
+            TabTransfer? moved = _transfer;
+            _transfer = null;
+            if (moved is not null) AddTab(moved.Address, transfer: moved);
             if (_restoreWindow && (Preferences.RestoreSession || Program.RestoreRequested) && BrowserApp.SavedTabs.Count > 0)
                 foreach (SavedTab saved in BrowserApp.SavedTabs)
                 {
@@ -129,6 +125,7 @@ public sealed partial class MainWindow : Window
             _sessionReady = true;
             HorizontalTabs.AddEnabled = true;
             VerticalNewTabButton.IsEnabled = true;
+            moved?.Accepted();
             PersistTabs();
             ResizeBrowser();
             _startupTimer = DispatcherQueue.CreateTimer();
@@ -209,8 +206,9 @@ public sealed partial class MainWindow : Window
 
     private void UpdateAddress(string address, bool force = false)
     {
-        if (force || AddressBox.FocusState == FocusState.Unfocused)
-            SetAddressText(AddressText(address, AddressBox.FocusState != FocusState.Unfocused));
+        bool editing = AddressBox.FocusState != FocusState.Unfocused;
+        if (force || !editing)
+            SetAddressText(editing ? _activeTab?.AddressDraft ?? AddressText(address, true) : AddressText(address, false));
         UpdateZoomChip();
         SiteInfoIcon.Glyph = address.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ? "\uE72E"
             : address.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ? "\uE7BA" : "\uE721";
@@ -315,6 +313,7 @@ public sealed partial class MainWindow : Window
         if (args.Key == VirtualKey.Escape)
         {
             HideSuggestions();
+            if (_activeTab is { } tab) tab.AddressDraft = null;
             UpdateAddress(_currentAddress, force: true);
             AddressBox.SelectAll();
             args.Handled = true;
@@ -356,7 +355,17 @@ public sealed partial class MainWindow : Window
     private void ReloadCurrent()
     {
         if (_currentAddress == "browser:home") BuildNewTab();
-        else if (!ViewportLayout.IsInternal(_currentAddress)) _web?.Reload();
+        else if (!ViewportLayout.IsInternal(_currentAddress) && _activeTab is { } tab)
+        {
+            if (tab.SessionIfCreated is { } session) session.Reload();
+            else
+            {
+                ErrorBar.IsOpen = false;
+                _ = tab.Session;
+                UpdateVisibility(tab);
+                UpdateTabChrome();
+            }
+        }
     }
     private void TestPageButton_Click(object sender, RoutedEventArgs args) => NavigateCurrent(_testPage);
     private void TestScrollButton_Click(object sender, RoutedEventArgs args)
@@ -600,6 +609,12 @@ public sealed partial class MainWindow : Window
         for (int i = 0; i < addresses.Count; i++) TryAddTab(addresses[i], activate: i == addresses.Count - 1);
     }
 
+    private void ErrorBar_SizeChanged(object sender, SizeChangedEventArgs args)
+    {
+        ResizeManagement();
+        UpdateGlassRegions();
+    }
+
     private void ShowError(string title, string message)
     {
         ErrorBar.ActionButton = null;
@@ -639,6 +654,15 @@ public sealed partial class MainWindow : Window
         _startupTimer?.Stop();
         _performanceTimer?.Stop();
         _benchmarkTimer?.Stop();
+        _cardShowTimer?.Stop();
+        _cardHideTimer?.Stop();
+        _thumbTimer?.Stop();
+        _cardTab = null;
+#if DEBUG
+        _uiScriptTimer?.Stop();
+        _tabScriptTimer?.Stop();
+        _hoverTestTimer?.Stop();
+#endif
         HideMenu();
         foreach (BrowserTab tab in _tabs) tab.Dispose();
         _tabs.Clear();

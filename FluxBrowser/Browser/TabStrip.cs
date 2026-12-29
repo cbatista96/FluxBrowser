@@ -19,7 +19,7 @@ namespace FluxBrowser.Browser;
 /// </summary>
 internal sealed class TabStrip : Canvas
 {
-    public const double StripHeight = 36, MaxTabWidth = 240, MinTabWidth = 26, SelectedMinWidth = 76, PinnedWidth = 40, AddWidth = 34, FreeSpace = 64;
+    public const double StripHeight = 36;
 
     private readonly List<TabVisual> _visuals = [];
     private readonly Button _add;
@@ -106,8 +106,13 @@ internal sealed class TabStrip : Canvas
         switch (e.Action)
         {
             case NotifyCollectionChangedAction.Add:
-                for (int i = 0; i < e.NewItems!.Count; i++)
-                    _visuals.Insert(Math.Min(e.NewStartingIndex + i, _visuals.Count), Create((BrowserTab)e.NewItems[i]!, appear: true));
+                _lockedWidth = null;
+                // Closing visuals still occupy slots until their animation finishes.
+                int index = 0, remaining = e.NewStartingIndex;
+                while (index < _visuals.Count && remaining > 0)
+                    if (!_visuals[index++].Closing) remaining--;
+                foreach (BrowserTab tab in e.NewItems!)
+                    _visuals.Insert(index++, Create(tab, appear: true));
                 break;
             case NotifyCollectionChangedAction.Remove:
                 foreach (BrowserTab tab in e.OldItems!)
@@ -159,30 +164,28 @@ internal sealed class TabStrip : Canvas
         if (total <= 0) return;
         List<TabVisual> live = Live.ToList();
         int pinned = live.Count(v => v.Tab.Pinned), flex = live.Count - pinned;
-        double avail = total - AddWidth - FreeSpace - pinned * PinnedWidth;
-        double w = flex > 0 ? Math.Clamp(avail / flex, MinTabWidth, MaxTabWidth) : MaxTabWidth;
-        double selectedWidth = w;
-        TabVisual? selected = live.FirstOrDefault(v => v.Selected && !v.Tab.Pinned);
-        if (selected is not null && flex > 1 && w < SelectedMinWidth)
-        {
-            // Everything shrinks to make room for the selected tab's close button, like Edge.
-            selectedWidth = SelectedMinWidth;
-            w = Math.Clamp((avail - selectedWidth) / (flex - 1), MinTabWidth, MaxTabWidth);
-        }
-        else if (selected is not null && flex == 1) selectedWidth = w = Math.Clamp(avail, MinTabWidth, MaxTabWidth);
-        // After closing a tab with the mouse the others keep their width until the pointer leaves, so the next close button stays put.
-        if (_lockedWidth is { } locked && w < locked && flex > 0) w = Math.Min(Math.Min(locked, MaxTabWidth), avail / flex);
+        TabVisual? selected = live.FirstOrDefault(v => v.Selected);
+        var layout = TabStripLayout.Measure(total, pinned, flex, selected is not null && !selected.Tab.Pinned, _lockedWidth);
         double x = 0;
         foreach (TabVisual visual in live)
         {
-            double width = visual.Tab.Pinned ? PinnedWidth : visual == selected ? Math.Max(selectedWidth, Math.Min(w, MaxTabWidth)) : w;
+            double width = visual.Tab.Pinned ? layout.Pinned : visual == selected ? layout.Selected : layout.Regular;
             visual.TargetX = x;
             visual.TargetW = width;
             x += width;
         }
+        // At extreme widths even the icons cannot all fit. Keep the selection and + inside the strip.
+        double offset = selected is null ? 0 : Math.Max(0, selected.TargetX + selected.TargetW - layout.Limit);
+        foreach (TabVisual visual in live)
+        {
+            visual.TargetX -= offset;
+            visual.Visibility = visual.TargetX >= -.01 && visual.TargetX + visual.TargetW <= layout.Limit + .01
+                ? Visibility.Visible : Visibility.Collapsed;
+        }
         foreach (TabVisual visual in _visuals.Where(v => v.Closing)) visual.TargetW = 0;
+        x = Math.Min(x, layout.Limit);
         _addTargetX = x + 2;
-        _contentRight = x + AddWidth;
+        _contentRight = x + TabStripLayout.AddWidth;
         if (!animate)
             foreach (TabVisual visual in _visuals) { visual.X = visual.TargetX; visual.W = visual.TargetW; }
         else
@@ -234,7 +237,8 @@ internal sealed class TabStrip : Canvas
         long now = Stopwatch.GetTimestamp();
         double dt = Math.Min(.05, (now - _lastFrame) / (double)Stopwatch.Frequency);
         _lastFrame = now;
-        double move = 1 - Math.Exp(-dt * 17), fade = 1 - Math.Exp(-dt * 30);
+        bool animate = Motion.Fx.Allowed();
+        double move = animate ? 1 - Math.Exp(-dt * 17) : 1, fade = animate ? 1 - Math.Exp(-dt * 30) : 1;
         bool busy = false;
         foreach (TabVisual visual in _visuals.ToArray())
         {
@@ -252,7 +256,7 @@ internal sealed class TabStrip : Canvas
 
     private static double Approach(double current, double target, double factor, ref bool busy, double epsilon = .25)
     {
-        if (double.IsNaN(current)) return target;
+        if (factor == 1 || double.IsNaN(current)) return target;
         double difference = target - current;
         if (Math.Abs(difference) <= epsilon) return target;
         busy = true;
@@ -309,7 +313,7 @@ internal sealed class TabStrip : Canvas
     public void DragTo(BrowserTab tab, double left)
     {
         if (_visuals.FirstOrDefault(v => v.Tab == tab && !v.Closing) is not { } visual) return;
-        visual.X = Math.Clamp(left, 0, Math.Max(0, _contentRight - AddWidth - visual.W));
+        visual.X = Math.Clamp(left, 0, Math.Max(0, _contentRight - TabStripLayout.AddWidth - visual.W));
         visual.Place();
     }
 
@@ -491,8 +495,10 @@ internal sealed class TabStrip : Canvas
             _close.Visibility = close ? Visibility.Visible : Visibility.Collapsed;
             bool iconOnly = !title && !close;
             SetColumnSpan(_iconHost, iconOnly ? 4 : 1);
+            _body.ColumnSpacing = iconOnly ? 0 : 8;
             _iconHost.HorizontalAlignment = iconOnly ? HorizontalAlignment.Center : HorizontalAlignment.Left;
-            _body.Margin = iconOnly ? new Thickness(2, 3, 2, 3) : new Thickness(11, 3, 5, 3);
+            double inset = width < 20 ? 1 : 2;
+            _body.Margin = iconOnly ? new Thickness(inset, 3, inset, 3) : new Thickness(11, 3, 5, 3);
         }
 
         public void Place()

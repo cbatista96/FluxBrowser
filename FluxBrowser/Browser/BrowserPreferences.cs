@@ -50,6 +50,21 @@ internal sealed record BrowserPreferences
     internal static string DefaultDownloadDirectory => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "FluxBrowser");
 
+    /// <summary>
+    /// True unless the settings file says, in so many words, not to keep sessions. Turning the option off erases the sites' data on the
+    /// next start, so a damaged file or a missing value must never count as that choice.
+    /// </summary>
+    internal static bool KeepsSiteData(string settingsJson)
+    {
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(settingsJson);
+            return document.RootElement.ValueKind != JsonValueKind.Object ||
+                !document.RootElement.TryGetProperty(nameof(PersistSessions), out JsonElement value) || value.ValueKind != JsonValueKind.False;
+        }
+        catch (JsonException) { return true; }
+    }
+
     internal bool UpgradeDownloadDirectory()
     {
         string legacy = Path.Combine(Path.GetDirectoryName(DefaultDownloadDirectory)!, "MyOwnBrowser");

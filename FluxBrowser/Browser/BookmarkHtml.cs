@@ -115,7 +115,11 @@ internal static class BookmarkHtml
                     WriteFolder(item.FolderPath, depth + 1);
                     output.AppendLine("</DL><p>");
                 }
-                else output.AppendLine($"<DT><A HREF=\"{WebUtility.HtmlEncode(item.Address)}\">{title}</A>");
+                else
+                {
+                    string icon = WebAddress.IsHttp(item.Favicon) ? $" ICON_URI=\"{WebUtility.HtmlEncode(item.Favicon)}\"" : "";
+                    output.AppendLine($"<DT><A HREF=\"{WebUtility.HtmlEncode(item.Address)}\"{icon}>{title}</A>");
+                }
             }
         }
         WriteFolder("", 0);
